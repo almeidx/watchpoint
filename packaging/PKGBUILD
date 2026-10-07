@@ -1,0 +1,24 @@
+# Builds the source tree this file lives in: cd packaging && makepkg -si
+pkgname=watchpoint
+pkgver=0.1.0
+pkgrel=3
+pkgdesc='Fast, native task manager for Linux'
+arch=('x86_64' 'aarch64')
+license=('Apache-2.0')
+depends=('qt6-base' 'libcap')
+makedepends=('cmake' 'ninja')
+optdepends=('nvidia-utils: per-process NVIDIA GPU usage'
+            'polkit: end processes owned by other users')
+install=watchpoint.install
+
+build() {
+  cmake -S "$startdir/.." -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=None \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBEXECDIR=lib
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

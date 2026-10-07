@@ -1,0 +1,107 @@
+#pragma once
+
+// Maps processes to the groups shown in the UI: desktop applications (systemd app-*.scope/.service
+// units of the user's session, resolved through .desktop entries), Steam games, services and
+// kernel threads. Runs on the sampler thread; all file lookups are cached.
+
+#include "snapshot.h"
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace wp {
+
+class AppRegistry {
+public:
+    AppRegistry();
+
+    struct Placement {
+        uint32_t group = 0;
+        Section section = Section::System;
+        // An application unit without a .desktop entry (e.g. a terminal's per-tab scope): the
+        // process joins its parent's application when there is one.
+        bool tentativeApp = false;
+        // The unit of the user's service manager (systemd --user) itself: the parent of every
+        // process that detached from the service that started it.
+        bool userManager = false;
+    };
+
+    Placement place(std::string_view cgroupPath, uid_t uid);
+    uint32_t kernelGroup();
+    uint32_t steamGame(uint32_t appId);
+
+    bool isApp(uint32_t group) const;
+    // Groups formed by a process tree (Steam games): children in the same cgroup inherit them.
+    bool inheritedByChildren(uint32_t group) const;
+    size_t groupCount() const { return groups_.size(); } // ids are 1..groupCount()
+
+    // The displayable installed application whose program is named `exe` (or `name`), for
+    // processes a launcher started inside its own unit instead of one per application. 0: none,
+    // or several applications share that program.
+    uint32_t launchedApp(std::string_view exe, std::string_view name);
+
+    // Appends the groups created since the previous call.
+    void takeNew(std::vector<GroupInfo> &out);
+
+private:
+    struct DesktopEntry {
+        std::string name;
+        std::string icon;
+    };
+    struct Group {
+        GroupInfo info;
+        bool processTree = false;
+    };
+    struct UnitGroup {
+        uint32_t group = 0;
+        bool tentative = false; // not a registered application, see Placement::tentativeApp
+    };
+    // The displayable applications (Type=Application, not NoDisplay or Hidden), by the names a
+    // process started from them goes by.
+    struct AppIndex {
+        struct Program {
+            std::string id;
+            uint32_t arguments = 0; // in Exec, besides field codes: the plainest entry wins
+            bool ambiguous = false; // another entry is as plain: attributed to neither
+        };
+        std::unordered_map<std::string, Program> byProgram;     // "trayscale" -> dev.deedles.Trayscale
+        std::unordered_map<std::string, std::string> bySuffix; // "ghostty" -> com.mitchellh.ghostty; "": ambiguous
+        std::vector<int64_t> mtimes;                           // of appDirs_ when built
+    };
+
+    uint32_t intern(std::string key, GroupInfo info, bool processTree = false);
+    UnitGroup appGroup(std::string_view unit);
+    uint32_t applicationGroup(const std::string &id, const DesktopEntry &entry);
+    const DesktopEntry *desktopEntry(const std::string &id);
+    // The installed reverse-DNS desktop-file id ending in ".<name>", e.g. "com.mitchellh.ghostty".
+    std::string desktopIdWithSuffix(std::string_view name);
+    // Built on first use, rebuilt when an applications directory changed (apps installed or removed).
+    const AppIndex &appIndex();
+    std::optional<DesktopEntry> parseDesktopEntry(std::string_view text) const;
+    std::string unitDescription(std::string_view unit, bool userManager);
+    std::string steamGameName(uint32_t appId);
+    // Reads a small file into the scratch buffer; the view stays valid until the next call.
+    std::string_view readText(const std::string &path);
+
+    uid_t uid_;
+    std::string home_;
+    std::vector<std::string> appDirs_;
+    std::vector<std::string> autostartDirs_;
+    std::vector<std::string> userUnitDirs_;
+    std::vector<std::string> systemUnitDirs_;
+    std::vector<std::string> nameKeys_; // "Name[de_DE]", "Name[de]": most specific first
+
+    std::unordered_map<std::string, uint32_t> byKey_;
+    std::vector<Group> groups_; // index: id - 1
+    size_t delivered_ = 0;
+    std::unordered_map<std::string, UnitGroup> appUnits_; // unit name -> group
+    std::unordered_map<std::string, std::optional<DesktopEntry>> desktopEntries_;
+    std::optional<AppIndex> appIndex_;
+    std::optional<std::vector<std::string>> steamLibraries_;
+    std::vector<char> scratch_;
+};
+
+} // namespace wp
