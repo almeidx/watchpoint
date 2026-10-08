@@ -30,8 +30,14 @@ struct ProcessInfo {
     std::string commandLine;
 };
 
+struct UserInfo {
+    uid_t uid = 0;
+    std::string name; // account name, or the uid when it has none
+};
+
 struct ProcessSample {
     pid_t pid = 0;
+    uid_t uid = 0;           // real user id
     uint64_t startTime = 0;  // clock ticks after boot; (pid, startTime) identifies a process
     uint32_t group = 0;      // 0: ungrouped
     Section section = Section::System;
@@ -56,6 +62,7 @@ struct Snapshot {
     std::vector<ProcessSample> processes; // ascending pid
     std::vector<ProcessInfo> infos;
     std::vector<GroupInfo> groups;        // created since the previous snapshot
+    std::vector<UserInfo> users;          // looked up since the previous snapshot
     Totals totals;
     bool helperActive = false;
 
@@ -64,6 +71,7 @@ struct Snapshot {
         processes.clear();
         infos.clear();
         groups.clear();
+        users.clear();
         totals = {};
         helperActive = false;
     }

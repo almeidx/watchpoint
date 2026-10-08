@@ -12,12 +12,15 @@ using namespace std::chrono_literals;
 // Rates need two samples; the first useful one is taken this soon after a (re)start.
 constexpr auto kWarmup = 250ms;
 
-// The UI has not taken `older` yet and is about to receive `newer` instead: carry over what it
-// would otherwise never see (new groups, and static info of processes that are still alive).
+// The UI has not seen `older` (not taken yet, or a withheld baseline) and is about to receive `newer`
+// instead: carry over what it would otherwise never see (new groups and users, and static info of
+// processes that are still alive).
 void carryOver(Snapshot &older, Snapshot &newer)
 {
     newer.groups.insert(newer.groups.begin(), std::make_move_iterator(older.groups.begin()),
                         std::make_move_iterator(older.groups.end()));
+    newer.users.insert(newer.users.begin(), std::make_move_iterator(older.users.begin()),
+                       std::make_move_iterator(older.users.end()));
     auto it = newer.processes.begin();
     for (const ProcessSample &old : older.processes) {
         if (old.info < 0)
@@ -107,6 +110,7 @@ void Sampler::run(std::stop_token stop)
     collector_->startHelper();
     bool first = true;
     bool baseline = true;
+    std::unique_ptr<Snapshot> withheld;
     std::unique_lock lock(mutex_);
     while (!stop.stop_requested()) {
         const bool refresh = std::exchange(refresh_, false);
@@ -124,13 +128,19 @@ void Sampler::run(std::stop_token stop)
         lock.unlock();
 
         collector_->collect(*snapshot, options, baseline);
+        if (withheld)
+            carryOver(*withheld, *snapshot);
 
         lock.lock();
+        if (withheld && !spare_)
+            spare_ = std::move(withheld);
+        withheld.reset();
         // A baseline has no rates; only the very first one is shown (to fill the list at start-up).
+        // The others are withheld, and what they introduced travels on with the next snapshot.
         if (!baseline || first)
             publish(std::move(snapshot));
-        else if (!spare_)
-            spare_ = std::move(snapshot);
+        else
+            withheld = std::move(snapshot);
         const auto delay = baseline ? std::chrono::milliseconds(kWarmup) : interval;
         first = baseline = false;
         if (wakeup_.wait_for(lock, stop, delay, [this] { return woken_; }))

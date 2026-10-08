@@ -1,8 +1,9 @@
 #pragma once
 
-// Tree model of the process list: sections (Apps / Background / System) > groups > processes.
+// Model of the process list, in one of two layouts. Grouped, for the Apps tab: sections (Apps /
+// Background / System) > groups > processes. Flat, for the Processes tab: one row per process.
 // Sorting and filtering happen inside the model; every snapshot is merged into persistent rows and
-// the tree is rebuilt, emitting one layout change only when its shape or order actually changed.
+// the layout is rebuilt, emitting one layout change only when its shape or order actually changed.
 
 #include "snapshot.h"
 
@@ -16,6 +17,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 #include <vector>
 
 class QPalette;
@@ -26,15 +28,21 @@ class ProcessModel final : public QAbstractItemModel {
     Q_OBJECT
 
 public:
-    enum Column { Name, Pid, Status, Cpu, Memory, Disk, Gpu, GpuMemory, CommandLine, ColumnCount };
+    enum Column { Name, Pid, Status, User, Cpu, Memory, Disk, Gpu, GpuMemory, Description, CommandLine, ColumnCount };
+    enum class Layout : uint8_t { Grouped, Flat };
 
-    explicit ProcessModel(QObject *parent = nullptr);
+    explicit ProcessModel(Layout layout, QObject *parent = nullptr);
     ~ProcessModel() override;
 
     void apply(const Snapshot &snapshot);
+    // An inactive model (its tab is hidden) only merges snapshots; its layout, which its view keeps
+    // until then, is rebuilt when it is activated.
+    void setActive(bool active);
     void setGroupByType(bool on);
     void setFilter(const QString &text);
     void setPalette(const QPalette &palette, const QFont &font);
+    // Whether the column applies to this layout: User and Description describe single processes.
+    bool hasColumn(int column) const;
 
     struct Target {
         pid_t pid;
@@ -100,6 +108,7 @@ private:
         ProcessRow() : Entry(Kind::Process) {}
         uint64_t startTime = 0;
         uint32_t group = 0;
+        uid_t uid = 0;
         Section section = Section::System;
         QString commandLine;
     };
@@ -122,6 +131,9 @@ private:
     };
 
     void rebuild();
+    void layOutGroups();
+    static void adopt(Node &parent);
+    void retire(std::unique_ptr<ProcessRow> row);
     void sortChildren(std::vector<Node *> &children) const;
     int compare(const Entry *a, const Entry *b) const;
     bool matches(const QString &text) const;
@@ -129,21 +141,27 @@ private:
     QModelIndex indexOf(const Node *node, int column = 0) const;
     const QIcon &groupIcon(const GroupRow &group) const;
     const GroupRow *groupOf(const ProcessRow &row) const;
+    const QString &userName(uid_t uid) const;
+    // The app or service the process belongs to.
+    const QString &description(const ProcessRow &row) const;
     QVariant display(const Entry &entry, int column) const;
     const QBrush *heat(const Entry &entry, int column) const;
 
+    const Layout layout_;
     Node root_{Kind::Root};
     std::array<SectionRow, kSectionCount> sections_;
     std::vector<std::unique_ptr<ProcessRow>> rows_; // ascending pid
     std::vector<std::unique_ptr<ProcessRow>> mergedRows_;
-    std::vector<std::unique_ptr<ProcessRow>> dead_;
+    std::vector<std::unique_ptr<ProcessRow>> dead_; // left the processes while in the layout
     std::vector<ProcessRow *> loose_;
     std::vector<std::unique_ptr<GroupRow>> groups_; // index: group id (0 unused)
     std::vector<GroupRow *> shownGroups_;
     std::vector<GroupRow *> nextShownGroups_;
+    std::unordered_map<uid_t, QString> users_;
 
     Totals totals_;
     bool helperActive_ = false;
+    bool active_ = true;
     bool groupByType_ = true;
     QString filter_;
     std::optional<pid_t> filterPid_;
@@ -155,6 +173,8 @@ private:
     QFont bold_;
     QBrush dimmed_;
     QIcon processIcon_;
+    QString running_;      // Status of processes neither suspended nor zombies, in the flat layout
+    QString kernelThread_; // Description of kernel threads
 };
 
 } // namespace wp

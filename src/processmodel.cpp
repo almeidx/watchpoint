@@ -65,10 +65,13 @@ QString headerWithTotal(float total, const QString &label)
 
 } // namespace
 
-ProcessModel::ProcessModel(QObject *parent)
+ProcessModel::ProcessModel(Layout layout, QObject *parent)
     : QAbstractItemModel(parent)
+    , layout_(layout)
     , groups_(1)
     , processIcon_(QIcon::fromTheme(u"system-run"_s, QIcon::fromTheme(u"application-x-executable"_s)))
+    , running_(tr("Running"))
+    , kernelThread_(tr("Kernel thread"))
 {
     for (int i = 0; i < kSectionCount; ++i)
         sections_[static_cast<size_t>(i)].section = static_cast<Section>(i);
@@ -92,18 +95,20 @@ void ProcessModel::apply(const Snapshot &snapshot)
         group->iconFallback = QString::fromStdString(info.iconFallback);
         group->icon.reset();
     }
+    for (const UserInfo &user : snapshot.users)
+        users_[user.uid] = QString::fromStdString(user.name);
 
     // Both sides are sorted by pid: merge snapshot samples into the persistent rows.
     mergedRows_.clear();
     size_t i = 0;
     for (const ProcessSample &sample : snapshot.processes) {
         while (i < rows_.size() && rows_[i]->pid < sample.pid)
-            dead_.push_back(std::move(rows_[i++]));
+            retire(std::move(rows_[i++]));
         std::unique_ptr<ProcessRow> row;
         if (i < rows_.size() && rows_[i]->pid == sample.pid) {
             row = std::move(rows_[i++]);
             if (row->startTime != sample.startTime)
-                dead_.push_back(std::move(row)); // the pid was reused
+                retire(std::move(row)); // the pid was reused
         }
         if (!row) {
             row = std::make_unique<ProcessRow>();
@@ -111,6 +116,7 @@ void ProcessModel::apply(const Snapshot &snapshot)
             row->startTime = sample.startTime;
         }
         row->group = sample.group;
+        row->uid = sample.uid;
         row->section = sample.section;
         row->state = sample.state;
         row->metrics = {sample.cpu, sample.gpu, sample.memory, sample.gpuMemory, std::max(sample.diskRate, 0.0),
@@ -125,11 +131,30 @@ void ProcessModel::apply(const Snapshot &snapshot)
         mergedRows_.push_back(std::move(row));
     }
     while (i < rows_.size())
-        dead_.push_back(std::move(rows_[i++]));
+        retire(std::move(rows_[i++]));
     rows_.swap(mergedRows_);
 
     totals_ = snapshot.totals;
     helperActive_ = snapshot.helperActive;
+    rebuild();
+    if (active_)
+        Q_EMIT headerDataChanged(Qt::Horizontal, Cpu, Gpu);
+}
+
+void ProcessModel::setActive(bool active)
+{
+    if (active == active_)
+        return;
+    active_ = active;
+    if (!active) {
+        // Until the next rebuild(), rows outside the layout are deleted as soon as their process
+        // exits (see retire()): group membership, which includes them, must not outlive the layout.
+        for (const auto &group : groups_) {
+            if (group)
+                group->members.clear();
+        }
+        return;
+    }
     rebuild();
     Q_EMIT headerDataChanged(Qt::Horizontal, Cpu, Gpu);
 }
@@ -171,6 +196,11 @@ void ProcessModel::setPalette(const QPalette &palette, const QFont &font)
     bold_ = font;
     bold_.setBold(true);
     dimmed_ = palette.brush(QPalette::Disabled, QPalette::Text);
+}
+
+bool ProcessModel::hasColumn(int column) const
+{
+    return layout_ == Layout::Flat || (column != User && column != Description);
 }
 
 std::vector<ProcessModel::Target> ProcessModel::targets(const QModelIndex &index) const
@@ -218,6 +248,8 @@ void ProcessModel::forEachSectionRow(const std::function<void(const QModelIndex 
 
 void ProcessModel::rebuild()
 {
+    if (!active_)
+        return;
     for (const auto &group : groups_) {
         if (group) {
             group->members.clear();
@@ -230,81 +262,18 @@ void ProcessModel::rebuild()
         section.nextParent = nullptr;
     }
     root_.nextChildren.clear();
-    loose_.clear();
-    for (const auto &row : rows_) {
-        row->nextParent = nullptr;
-        GroupRow *group = row->group < groups_.size() ? groups_[row->group].get() : nullptr;
-        (group ? group->members : loose_).push_back(row.get()); // stays in pid order
-    }
-
-    const bool filtering = !filter_.isEmpty();
-    const auto parentFor = [this](Section section) -> Node & {
-        return groupByType_ ? static_cast<Node &>(sections_[static_cast<size_t>(section)]) : root_;
-    };
     nextShownGroups_.clear();
-    for (const auto &owned : groups_) {
-        GroupRow *group = owned.get();
-        if (!group || group->members.empty())
-            continue;
-        Metrics sum;
-        bool allStopped = true;
-        for (const ProcessRow *member : group->members) {
-            sum.cpu += member->metrics.cpu;
-            sum.gpu += member->metrics.gpu;
-            sum.memory += member->metrics.memory;
-            sum.gpuMemory += member->metrics.gpuMemory;
-            if (member->metrics.diskKnown) {
-                sum.disk += member->metrics.disk;
-                sum.diskKnown = true;
-            }
-            allStopped = allStopped && member->state == 'T';
-        }
-        sum.gpu = std::min(sum.gpu, 100.0f);
-        group->metrics = sum;
-        group->pid = group->members.front()->pid;
-        group->state = allStopped ? 'T' : 0;
-        group->name = !group->fixedName.isEmpty() ? group->fixedName
-                    : group->groupKind == GroupKind::Kernel ? tr("Kernel threads")
-                                                            : group->members.front()->name;
+    for (const auto &row : rows_)
+        row->nextParent = nullptr;
 
-        const bool groupMatches = !filtering || matches(group->name);
-        // Applications always form a group; services only when they run several processes.
-        if (group->groupKind == GroupKind::Service && group->members.size() == 1) {
-            ProcessRow *row = group->members.front();
-            if (groupMatches || matches(*row))
-                parentFor(row->section).nextChildren.push_back(row);
-            continue;
+    if (layout_ == Layout::Flat) {
+        for (const auto &row : rows_) {
+            if (filter_.isEmpty() || matches(*row))
+                root_.nextChildren.push_back(row.get());
         }
-        for (ProcessRow *row : group->members) {
-            if (groupMatches || matches(*row))
-                group->nextChildren.push_back(row);
-        }
-        if (group->nextChildren.empty())
-            continue;
-        parentFor(group->section).nextChildren.push_back(group);
-        nextShownGroups_.push_back(group);
-    }
-    for (ProcessRow *row : loose_) {
-        if (!filtering || matches(*row))
-            parentFor(row->section).nextChildren.push_back(row);
-    }
-
-    const auto adopt = [](Node &parent) {
-        for (size_t i = 0; i < parent.nextChildren.size(); ++i) {
-            parent.nextChildren[i]->nextParent = &parent;
-            parent.nextChildren[i]->nextRow = static_cast<int>(i);
-        }
-    };
-    if (groupByType_) {
-        for (SectionRow &section : sections_) {
-            if (section.nextChildren.empty())
-                continue;
-            sortChildren(section.nextChildren);
-            adopt(section);
-            root_.nextChildren.push_back(&section);
-        }
-    } else {
         sortChildren(root_.nextChildren);
+    } else {
+        layOutGroups();
     }
     adopt(root_);
     for (GroupRow *group : nextShownGroups_) {
@@ -319,8 +288,7 @@ void ProcessModel::rebuild()
         moved = moved || group->nextChildren != group->children;
 
     if (!moved) {
-        // Same shape and order: only values changed. Dead rows were not in the tree.
-        dead_.clear();
+        // Same shape and order, so no row in the layout died (dead_ is empty): only values changed.
         const auto changed = [this](const Node &parent) {
             if (parent.children.empty())
                 return;
@@ -371,6 +339,94 @@ void ProcessModel::rebuild()
     Q_EMIT layoutRebuilt();
 }
 
+void ProcessModel::layOutGroups()
+{
+    loose_.clear();
+    for (const auto &row : rows_) {
+        GroupRow *group = row->group < groups_.size() ? groups_[row->group].get() : nullptr;
+        (group ? group->members : loose_).push_back(row.get()); // stays in pid order
+    }
+
+    const bool filtering = !filter_.isEmpty();
+    const auto parentFor = [this](Section section) -> Node & {
+        return groupByType_ ? static_cast<Node &>(sections_[static_cast<size_t>(section)]) : root_;
+    };
+    for (const auto &owned : groups_) {
+        GroupRow *group = owned.get();
+        if (!group || group->members.empty())
+            continue;
+        Metrics sum;
+        bool allStopped = true;
+        for (const ProcessRow *member : group->members) {
+            sum.cpu += member->metrics.cpu;
+            sum.gpu += member->metrics.gpu;
+            sum.memory += member->metrics.memory;
+            sum.gpuMemory += member->metrics.gpuMemory;
+            if (member->metrics.diskKnown) {
+                sum.disk += member->metrics.disk;
+                sum.diskKnown = true;
+            }
+            allStopped = allStopped && member->state == 'T';
+        }
+        sum.gpu = std::min(sum.gpu, 100.0f);
+        group->metrics = sum;
+        group->pid = group->members.front()->pid;
+        group->state = allStopped ? 'T' : 0;
+        group->name = !group->fixedName.isEmpty() ? group->fixedName
+                    : group->groupKind == GroupKind::Kernel ? tr("Kernel threads")
+                                                            : group->members.front()->name;
+
+        const bool groupMatches = !filtering || matches(group->name);
+        // Applications always form a group; services only when they run several processes.
+        if (group->groupKind == GroupKind::Service && group->members.size() == 1) {
+            ProcessRow *row = group->members.front();
+            if (groupMatches || matches(*row))
+                parentFor(row->section).nextChildren.push_back(row);
+            continue;
+        }
+        for (ProcessRow *row : group->members) {
+            if (groupMatches || matches(*row))
+                group->nextChildren.push_back(row);
+        }
+        if (group->nextChildren.empty())
+            continue;
+        parentFor(group->section).nextChildren.push_back(group);
+        nextShownGroups_.push_back(group);
+    }
+    for (ProcessRow *row : loose_) {
+        if (!filtering || matches(*row))
+            parentFor(row->section).nextChildren.push_back(row);
+    }
+
+    if (groupByType_) {
+        for (SectionRow &section : sections_) {
+            if (section.nextChildren.empty())
+                continue;
+            sortChildren(section.nextChildren);
+            adopt(section);
+            root_.nextChildren.push_back(&section);
+        }
+    } else {
+        sortChildren(root_.nextChildren);
+    }
+}
+
+void ProcessModel::adopt(Node &parent)
+{
+    for (size_t i = 0; i < parent.nextChildren.size(); ++i) {
+        parent.nextChildren[i]->nextParent = &parent;
+        parent.nextChildren[i]->nextRow = static_cast<int>(i);
+    }
+}
+
+void ProcessModel::retire(std::unique_ptr<ProcessRow> row)
+{
+    // A row in the layout may be referenced by indexes until the next layout change; any other
+    // goes at once.
+    if (row->parent)
+        dead_.push_back(std::move(row));
+}
+
 void ProcessModel::sortChildren(std::vector<Node *> &children) const
 {
     const bool descending = sortOrder_ == Qt::DescendingOrder;
@@ -405,11 +461,18 @@ int ProcessModel::compare(const Entry *a, const Entry *b) const
         return order(m.gpu, n.gpu);
     case GpuMemory:
         return order(m.gpuMemory, n.gpuMemory);
+    case User:
+    case Description:
     case CommandLine: {
+        // Process rows only: groups have none of these.
         static const QString none;
-        const QString &x = a->kind == Kind::Process ? static_cast<const ProcessRow *>(a)->commandLine : none;
-        const QString &y = b->kind == Kind::Process ? static_cast<const ProcessRow *>(b)->commandLine : none;
-        return x.compare(y, Qt::CaseInsensitive);
+        const auto text = [this](const Entry *entry) -> const QString & {
+            if (entry->kind != Kind::Process)
+                return none;
+            const auto &row = *static_cast<const ProcessRow *>(entry);
+            return sortColumn_ == User ? userName(row.uid) : sortColumn_ == Description ? description(row) : row.commandLine;
+        };
+        return text(a).compare(text(b), Qt::CaseInsensitive);
     }
     default:
         return a->name.compare(b->name, Qt::CaseInsensitive);
@@ -423,7 +486,11 @@ bool ProcessModel::matches(const QString &text) const
 
 bool ProcessModel::matches(const ProcessRow &row) const
 {
-    return (filterPid_ && *filterPid_ == row.pid) || matches(row.name) || matches(row.commandLine);
+    if ((filterPid_ && *filterPid_ == row.pid) || matches(row.name) || matches(row.commandLine))
+        return true;
+    // The flat layout has no group rows, whose names match in the grouped one: it matches their
+    // stand-in, the description, and the user.
+    return layout_ == Layout::Flat && (matches(description(row)) || matches(userName(row.uid)));
 }
 
 QModelIndex ProcessModel::indexOf(const Node *node, int column) const
@@ -434,6 +501,22 @@ QModelIndex ProcessModel::indexOf(const Node *node, int column) const
 const ProcessModel::GroupRow *ProcessModel::groupOf(const ProcessRow &row) const
 {
     return row.group < groups_.size() ? groups_[row.group].get() : nullptr;
+}
+
+const QString &ProcessModel::userName(uid_t uid) const
+{
+    static const QString unknown;
+    const auto it = users_.find(uid);
+    return it != users_.end() ? it->second : unknown;
+}
+
+const QString &ProcessModel::description(const ProcessRow &row) const
+{
+    static const QString none;
+    const GroupRow *group = groupOf(row);
+    if (!group)
+        return none;
+    return group->groupKind == GroupKind::Kernel ? kernelThread_ : group->fixedName;
 }
 
 const QIcon &ProcessModel::groupIcon(const GroupRow &group) const
@@ -512,7 +595,9 @@ QVariant ProcessModel::display(const Entry &entry, int column) const
             return tr("Suspended");
         if (entry.state == 'Z')
             return tr("Zombie");
-        return {};
+        return layout_ == Layout::Flat ? QVariant(running_) : QVariant(); // as on Windows' Details tab
+    case User:
+        return process ? QVariant(userName(static_cast<const ProcessRow &>(entry).uid)) : QVariant();
     case Cpu:
         return percent(m.cpu);
     case Memory:
@@ -523,6 +608,8 @@ QVariant ProcessModel::display(const Entry &entry, int column) const
         return totals_.gpu < 0 ? QVariant() : percent(m.gpu);
     case GpuMemory:
         return totals_.gpu < 0 ? QVariant() : bytes(static_cast<double>(m.gpuMemory));
+    case Description:
+        return process ? QVariant(description(static_cast<const ProcessRow &>(entry))) : QVariant();
     case CommandLine:
         return process ? static_cast<const ProcessRow &>(entry).commandLine : QString();
     }
@@ -640,6 +727,8 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
             return tr("PID");
         case Status:
             return tr("Status");
+        case User:
+            return tr("User name");
         case Cpu:
             return headerWithTotal(totals_.cpu, tr("CPU"));
         case Memory:
@@ -650,6 +739,8 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
             return totals_.gpu < 0 ? tr("GPU") : headerWithTotal(totals_.gpu, tr("GPU"));
         case GpuMemory:
             return tr("GPU memory");
+        case Description:
+            return tr("Description");
         case CommandLine:
             return tr("Command line");
         }
@@ -660,6 +751,8 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
         return metric(section) ? Qt::DescendingOrder : Qt::AscendingOrder;
     case Qt::ToolTipRole:
         switch (section) {
+        case User:
+            return tr("Owner of the process (its real user ID)");
         case Cpu:
             return tr("Share of total processor time");
         case Memory:
@@ -673,6 +766,8 @@ QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int 
             return tr("Busiest GPU engine");
         case GpuMemory:
             return tr("Dedicated GPU memory");
+        case Description:
+            return tr("App or service the process belongs to");
         }
         return {};
     }

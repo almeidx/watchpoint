@@ -16,6 +16,7 @@
 #include <QSettings>
 #include <QShortcut>
 #include <QStandardPaths>
+#include <QTabWidget>
 #include <QToolBar>
 #include <QToolButton>
 #include <QTreeView>
@@ -37,8 +38,9 @@ namespace {
 
 using namespace Qt::StringLiterals;
 
-// Bumped when the default columns change, so that an older saved header layout is not restored.
-constexpr int kHeaderVersion = 2;
+// Bumped when the columns or their defaults change, so that an older saved header layout is not
+// restored.
+constexpr int kHeaderVersion = 3;
 
 enum class Delivery { Sent, Gone, Denied };
 
@@ -77,35 +79,27 @@ QString signalName(int signal)
 } // namespace
 
 MainWindow::MainWindow()
-    : model_(new ProcessModel(this))
-    , view_(new QTreeView(this))
+    : appsModel_(new ProcessModel(ProcessModel::Layout::Grouped, this))
+    , processesModel_(new ProcessModel(ProcessModel::Layout::Flat, this))
+    , appsView_(new QTreeView(this))
+    , processesView_(new QTreeView(this))
+    , tabs_(new QTabWidget(this))
     , search_(new QLineEdit(this))
 {
-    view_->setModel(model_);
-    view_->setItemDelegate(new ItemDelegate(view_));
-    view_->setCurrentIndex(QModelIndex()); // no row is current until the user picks one
-    view_->setUniformRowHeights(true);
-    view_->setAnimated(false);
-    view_->setAllColumnsShowFocus(true);
-    view_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    view_->setSelectionMode(QAbstractItemView::SingleSelection);
-    view_->setFrameShape(QFrame::NoFrame);
-    view_->setContextMenuPolicy(Qt::CustomContextMenu);
-    QHeaderView *header = view_->header();
-    header->setSectionsMovable(true);
-    header->setStretchLastSection(false);
-    header->setContextMenuPolicy(Qt::CustomContextMenu);
-    setCentralWidget(view_);
-    model_->setPalette(view_->palette(), view_->font());
-
     createActions();
     createToolBar();
+    setUpView(appsView_, appsModel_);
+    setUpView(processesView_, processesModel_);
+    processesView_->setRootIsDecorated(false);
+    tabs_->setDocumentMode(true);
+    tabs_->addTab(appsView_, tr("Apps"));
+    tabs_->addTab(processesView_, tr("Processes"));
+    setCentralWidget(tabs_);
     restoreSettings();
 
-    const bool gpuMemory = !view_->isColumnHidden(ProcessModel::GpuMemory);
+    const bool gpuMemory = columnShown(ProcessModel::GpuMemory);
     const Sampler::Settings settings{std::chrono::milliseconds(speed_->checkedAction()->data().toInt()),
-                                     kernelThreads_->isChecked(),
-                                     gpuMemory || !view_->isColumnHidden(ProcessModel::Gpu), gpuMemory};
+                                     kernelThreads_->isChecked(), gpuMemory || columnShown(ProcessModel::Gpu), gpuMemory};
     sampler_ = std::make_unique<Sampler>(settings, [this] {
         QMetaObject::invokeMethod(this, &MainWindow::onSnapshot, Qt::QueuedConnection);
     });
@@ -115,31 +109,26 @@ MainWindow::MainWindow()
     });
     connect(kernelThreads_, &QAction::toggled, this, [this](bool on) { sampler_->setKernelThreads(on); });
     connect(groupByType_, &QAction::toggled, this, [this](bool on) {
-        view_->setRootIsDecorated(!on);
-        model_->setGroupByType(on);
+        appsView_->setRootIsDecorated(!on);
+        appsModel_->setGroupByType(on);
     });
-    connect(search_, &QLineEdit::textChanged, model_, &ProcessModel::setFilter);
-    connect(model_, &ProcessModel::layoutRebuilt, this, &MainWindow::restoreExpansion);
-    connect(view_->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::updateActions);
-    connect(view_, &QTreeView::customContextMenuRequested, this, &MainWindow::showContextMenu);
-    connect(header, &QHeaderView::customContextMenuRequested, this, [this, header](const QPoint &pos) {
-        QMenu menu(this);
-        populateColumnMenu(&menu);
-        menu.exec(header->mapToGlobal(pos));
-    });
-    connect(view_, &QTreeView::expanded, this, [this](const QModelIndex &index) {
-        if (const uint32_t id = model_->groupId(index); id && !restoringExpansion_)
+    for (ProcessModel *model : {appsModel_, processesModel_})
+        connect(search_, &QLineEdit::textChanged, model, &ProcessModel::setFilter);
+    connect(appsModel_, &ProcessModel::layoutRebuilt, this, &MainWindow::restoreExpansion);
+    connect(appsView_, &QTreeView::expanded, this, [this](const QModelIndex &index) {
+        if (const uint32_t id = appsModel_->groupId(index); id && !restoringExpansion_)
             expandedGroups_.insert(id);
     });
-    connect(view_, &QTreeView::collapsed, this, [this](const QModelIndex &index) {
-        if (model_->isSection(index)) {
-            view_->expand(index); // sections stay open, as in Windows
+    connect(appsView_, &QTreeView::collapsed, this, [this](const QModelIndex &index) {
+        if (appsModel_->isSection(index)) {
+            appsView_->expand(index); // sections stay open, as in Windows
             return;
         }
-        if (const uint32_t id = model_->groupId(index); id && !restoringExpansion_)
+        if (const uint32_t id = appsModel_->groupId(index); id && !restoringExpansion_)
             expandedGroups_.remove(id);
     });
-    updateActions();
+    connect(tabs_, &QTabWidget::currentChanged, this, &MainWindow::onTabChanged);
+    onTabChanged();
 }
 
 MainWindow::~MainWindow() = default;
@@ -228,42 +217,86 @@ void MainWindow::createToolBar()
     toolbar->addWidget(menuButton);
 }
 
+void MainWindow::setUpView(QTreeView *view, ProcessModel *model)
+{
+    view->setModel(model);
+    view->setItemDelegate(new ItemDelegate(view));
+    view->setCurrentIndex(QModelIndex()); // no row is current until the user picks one
+    view->setUniformRowHeights(true);
+    view->setAnimated(false);
+    view->setAllColumnsShowFocus(true);
+    view->setSelectionBehavior(QAbstractItemView::SelectRows);
+    view->setSelectionMode(QAbstractItemView::SingleSelection);
+    view->setFrameShape(QFrame::NoFrame);
+    view->setContextMenuPolicy(Qt::CustomContextMenu);
+    QHeaderView *header = view->header();
+    header->setSectionsMovable(true);
+    header->setStretchLastSection(false);
+    header->setContextMenuPolicy(Qt::CustomContextMenu);
+    model->setPalette(view->palette(), view->font());
+
+    connect(view->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::updateActions);
+    connect(view, &QTreeView::customContextMenuRequested, this, &MainWindow::showContextMenu);
+    connect(header, &QHeaderView::customContextMenuRequested, this, [this, header](const QPoint &pos) {
+        QMenu menu(this);
+        populateColumnMenu(&menu);
+        menu.exec(header->mapToGlobal(pos));
+    });
+}
+
 void MainWindow::restoreSettings()
 {
     const QSettings settings;
     if (!restoreGeometry(settings.value("geometry").toByteArray()))
         resize(1000, 680);
 
-    QHeaderView *header = view_->header();
-    if (settings.value("headerVersion").toInt() != kHeaderVersion
-        || !header->restoreState(settings.value("header").toByteArray())) {
-        const QFontMetrics metrics = view_->fontMetrics();
-        const auto width = [&](const QString &sample) { return metrics.horizontalAdvance(sample) + 3 * metrics.averageCharWidth(); };
-        header->resizeSection(ProcessModel::Pid, width(u"4194304"_s));
-        header->resizeSection(ProcessModel::Status, width(tr("Suspended")));
-        header->resizeSection(ProcessModel::Cpu, width(u"100.0%"_s));
-        header->resizeSection(ProcessModel::Memory, width(u"999.9 MiB"_s));
-        header->resizeSection(ProcessModel::Disk, width(u"999.9 KiB/s"_s));
-        header->resizeSection(ProcessModel::Gpu, width(u"100.0%"_s));
-        header->resizeSection(ProcessModel::GpuMemory, width(u"999.9 MiB"_s));
-        header->resizeSection(ProcessModel::CommandLine, metrics.averageCharWidth() * 60);
-        for (const int column : {ProcessModel::Pid, ProcessModel::Status, ProcessModel::GpuMemory, ProcessModel::CommandLine})
-            view_->setColumnHidden(column, true);
-        header->setSortIndicator(ProcessModel::Cpu, Qt::DescendingOrder);
+    const bool layoutsCurrent = settings.value("headerVersion").toInt() == kHeaderVersion;
+    const QFontMetrics metrics = appsView_->fontMetrics();
+    const auto width = [&](const QString &sample) { return metrics.horizontalAdvance(sample) + 3 * metrics.averageCharWidth(); };
+    for (QTreeView *view : {appsView_, processesView_}) {
+        const bool flat = view == processesView_;
+        QHeaderView *header = view->header();
+        if (!layoutsCurrent || !header->restoreState(settings.value(flat ? "processesHeader" : "header").toByteArray())) {
+            header->resizeSection(ProcessModel::Pid, width(u"4194304"_s));
+            header->resizeSection(ProcessModel::Status, width(tr("Suspended")));
+            header->resizeSection(ProcessModel::User, metrics.averageCharWidth() * 14);
+            header->resizeSection(ProcessModel::Cpu, width(u"100.0%"_s));
+            header->resizeSection(ProcessModel::Memory, width(u"999.9 MiB"_s));
+            header->resizeSection(ProcessModel::Disk, width(u"999.9 KiB/s"_s));
+            header->resizeSection(ProcessModel::Gpu, width(u"100.0%"_s));
+            header->resizeSection(ProcessModel::GpuMemory, width(u"999.9 MiB"_s));
+            header->resizeSection(ProcessModel::Description, metrics.averageCharWidth() * 30);
+            header->resizeSection(ProcessModel::CommandLine, metrics.averageCharWidth() * 60);
+            for (const int column : {ProcessModel::GpuMemory, ProcessModel::CommandLine})
+                view->setColumnHidden(column, true);
+            if (flat) { // like Windows' Details tab
+                header->setSortIndicator(ProcessModel::Name, Qt::AscendingOrder);
+            } else {
+                view->setColumnHidden(ProcessModel::Pid, true);
+                view->setColumnHidden(ProcessModel::Status, true);
+                header->setSortIndicator(ProcessModel::Cpu, Qt::DescendingOrder);
+            }
+        }
+        const auto *model = static_cast<const ProcessModel *>(view->model());
+        for (int column = 0; column < ProcessModel::ColumnCount; ++column) {
+            if (!model->hasColumn(column))
+                view->setColumnHidden(column, true);
+        }
+        header->setSectionResizeMode(ProcessModel::Name, QHeaderView::Stretch);
+        view->setSortingEnabled(true); // applies the header's sort indicator to the model
     }
-    header->setSectionResizeMode(ProcessModel::Name, QHeaderView::Stretch);
-    view_->setSortingEnabled(true); // applies the header's sort indicator to the model
 
     const bool grouped = settings.value("groupByType", true).toBool();
     groupByType_->setChecked(grouped);
-    view_->setRootIsDecorated(!grouped);
-    model_->setGroupByType(grouped);
+    appsView_->setRootIsDecorated(!grouped);
+    appsModel_->setGroupByType(grouped);
     kernelThreads_->setChecked(settings.value("kernelThreads", false).toBool());
 
     const int interval = settings.value("interval", 1000).toInt();
     const QList<QAction *> speeds = speed_->actions();
     const auto it = std::find_if(speeds.begin(), speeds.end(), [&](QAction *a) { return a->data().toInt() == interval; });
     (it != speeds.end() ? *it : speeds[1])->setChecked(true);
+    tabs_->setCurrentIndex(settings.value("tab", 0).toInt());
 }
 
 void MainWindow::saveSettings() const
@@ -271,7 +304,9 @@ void MainWindow::saveSettings() const
     QSettings settings;
     settings.setValue("geometry", saveGeometry());
     settings.setValue("headerVersion", kHeaderVersion);
-    settings.setValue("header", view_->header()->saveState());
+    settings.setValue("header", appsView_->header()->saveState());
+    settings.setValue("processesHeader", processesView_->header()->saveState());
+    settings.setValue("tab", tabs_->currentIndex());
     settings.setValue("groupByType", groupByType_->isChecked());
     settings.setValue("kernelThreads", kernelThreads_->isChecked());
     settings.setValue("interval", speed_->checkedAction()->data());
@@ -282,8 +317,19 @@ void MainWindow::onSnapshot()
     std::unique_ptr<Snapshot> snapshot = sampler_->take();
     if (!snapshot)
         return;
-    model_->apply(*snapshot);
+    appsModel_->apply(*snapshot);
+    processesModel_->apply(*snapshot);
     sampler_->recycle(std::move(snapshot));
+    updateActions();
+}
+
+void MainWindow::onTabChanged()
+{
+    const bool apps = currentView() == appsView_;
+    // Only the shown tab's model keeps its layout (order, filter) up to date.
+    appsModel_->setActive(apps);
+    processesModel_->setActive(!apps);
+    groupByType_->setEnabled(apps);
     updateActions();
 }
 
@@ -291,20 +337,35 @@ void MainWindow::restoreExpansion()
 {
     // Rows that left and re-entered the tree (or a new layout) lose their expansion in the view.
     restoringExpansion_ = true;
-    model_->forEachSectionRow([this](const QModelIndex &index) { view_->expand(index); });
+    appsModel_->forEachSectionRow([this](const QModelIndex &index) { appsView_->expand(index); });
     const bool filtering = !search_->text().trimmed().isEmpty();
-    model_->forEachGroupRow([&](uint32_t id, const QModelIndex &index) {
+    appsModel_->forEachGroupRow([&](uint32_t id, const QModelIndex &index) {
         const bool expand = filtering || expandedGroups_.contains(id);
-        if (expand != view_->isExpanded(index))
-            view_->setExpanded(index, expand);
+        if (expand != appsView_->isExpanded(index))
+            appsView_->setExpanded(index, expand);
     });
     restoringExpansion_ = false;
 }
 
+QTreeView *MainWindow::currentView() const
+{
+    return tabs_->currentWidget() == processesView_ ? processesView_ : appsView_;
+}
+
+ProcessModel *MainWindow::currentModel() const
+{
+    return currentView() == processesView_ ? processesModel_ : appsModel_;
+}
+
+bool MainWindow::columnShown(int column) const
+{
+    return !appsView_->isColumnHidden(column) || !processesView_->isColumnHidden(column);
+}
+
 std::vector<ProcessModel::Target> MainWindow::selectedTargets() const
 {
-    const QModelIndexList rows = view_->selectionModel()->selectedRows();
-    return rows.isEmpty() ? std::vector<ProcessModel::Target>() : model_->targets(rows.front());
+    const QModelIndexList rows = currentView()->selectionModel()->selectedRows();
+    return rows.isEmpty() ? std::vector<ProcessModel::Target>() : currentModel()->targets(rows.front());
 }
 
 void MainWindow::updateActions()
@@ -363,36 +424,42 @@ void MainWindow::openFileLocation()
 
 void MainWindow::showContextMenu(const QPoint &pos)
 {
-    const QModelIndex index = view_->indexAt(pos);
-    if (!index.isValid() || model_->isSection(index))
+    QTreeView *view = currentView();
+    const QModelIndex index = view->indexAt(pos);
+    if (!index.isValid() || currentModel()->isSection(index))
         return;
     updateActions();
     QMenu menu(this);
     menu.addActions({endTask_, kill_, suspend_});
     menu.addSeparator();
     menu.addAction(openLocation_);
-    menu.exec(view_->viewport()->mapToGlobal(pos));
+    menu.exec(view->viewport()->mapToGlobal(pos));
 }
 
 void MainWindow::populateColumnMenu(QMenu *menu)
 {
     menu->clear();
+    QTreeView *view = currentView();
+    const ProcessModel *model = currentModel();
     for (int column = ProcessModel::Name + 1; column < ProcessModel::ColumnCount; ++column) {
-        const QString label = model_->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString().section(u'\n', -1);
+        if (!model->hasColumn(column))
+            continue;
+        const QString label = model->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString().section(u'\n', -1);
         QAction *action = menu->addAction(label);
         action->setCheckable(true);
-        action->setChecked(!view_->isColumnHidden(column));
-        connect(action, &QAction::toggled, this, [this, column](bool on) { setColumnVisible(column, on); });
+        action->setChecked(!view->isColumnHidden(column));
+        connect(action, &QAction::toggled, this, [this, view, column](bool on) { setColumnVisible(view, column, on); });
     }
 }
 
-void MainWindow::setColumnVisible(int column, bool visible)
+void MainWindow::setColumnVisible(QTreeView *view, int column, bool visible)
 {
-    view_->setColumnHidden(column, !visible);
+    view->setColumnHidden(column, !visible);
     if (column == ProcessModel::Gpu || column == ProcessModel::GpuMemory) {
-        // GPU figures cost NVML (~20 MiB with libcuda) and fdinfo scans: only while shown.
-        const bool gpuMemory = !view_->isColumnHidden(ProcessModel::GpuMemory);
-        sampler_->setGpu(gpuMemory || !view_->isColumnHidden(ProcessModel::Gpu), gpuMemory);
+        // GPU figures cost NVML (~20 MiB with libcuda) and fdinfo scans: only while shown, on either
+        // tab, since NVML takes a while to load and switching tabs should not reload it.
+        const bool gpuMemory = columnShown(ProcessModel::GpuMemory);
+        sampler_->setGpu(gpuMemory || columnShown(ProcessModel::Gpu), gpuMemory);
     }
 }
 
@@ -419,8 +486,10 @@ void MainWindow::changeEvent(QEvent *event)
     case QEvent::PaletteChange:
     case QEvent::StyleChange:
     case QEvent::FontChange:
-        model_->setPalette(view_->palette(), view_->font());
-        view_->viewport()->update();
+        for (const auto &[model, view] : {std::pair(appsModel_, appsView_), std::pair(processesModel_, processesView_)}) {
+            model->setPalette(view->palette(), view->font());
+            view->viewport()->update();
+        }
         break;
     default:
         break;

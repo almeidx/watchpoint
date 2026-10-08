@@ -12,6 +12,7 @@
 class QAction;
 class QActionGroup;
 class QLineEdit;
+class QTabWidget;
 class QTreeView;
 
 namespace wp {
@@ -33,24 +34,32 @@ protected:
 private:
     void createActions();
     void createToolBar();
+    void setUpView(QTreeView *view, ProcessModel *model);
     void restoreSettings();
     void saveSettings() const;
 
     void onSnapshot();
+    void onTabChanged();
     void restoreExpansion();
     void updateActions();
     void updateActivity();
 
+    QTreeView *currentView() const;
+    ProcessModel *currentModel() const;
+    bool columnShown(int column) const; // on either tab
     std::vector<ProcessModel::Target> selectedTargets() const;
     void sendSignal(int signal);
     void toggleSuspend();
     void openFileLocation();
     void showContextMenu(const QPoint &pos);
     void populateColumnMenu(QMenu *menu);
-    void setColumnVisible(int column, bool visible);
+    void setColumnVisible(QTreeView *view, int column, bool visible);
 
-    ProcessModel *model_;
-    QTreeView *view_;
+    ProcessModel *appsModel_;      // grouped
+    ProcessModel *processesModel_; // flat
+    QTreeView *appsView_;
+    QTreeView *processesView_;
+    QTabWidget *tabs_;
     QLineEdit *search_;
     QAction *endTask_ = nullptr;
     QAction *kill_ = nullptr;
@@ -60,7 +69,7 @@ private:
     QAction *groupByType_ = nullptr;
     QAction *kernelThreads_ = nullptr;
     QActionGroup *speed_ = nullptr;
-    QSet<uint32_t> expandedGroups_;
+    QSet<uint32_t> expandedGroups_; // Apps tab
     bool restoringExpansion_ = false;
     bool watchingWindow_ = false;
     std::unique_ptr<Sampler> sampler_; // last: its thread stops before anything else goes away

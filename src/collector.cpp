@@ -4,6 +4,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <pwd.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
 #include <time.h>
@@ -353,6 +354,7 @@ bool Collector::admit(Proc &p, pid_t pid, bool rates, uint64_t now)
     }
 
     if (p.kernelThread) {
+        noteUser(p.uid); // root
         p.group = apps_.kernelGroup();
         p.section = Section::System;
         p.name = p.comm;
@@ -485,6 +487,7 @@ void Collector::examine(Proc &p)
         const ssize_t n = procfs::readFile(proc_.get(), procfs::pidPath(path, p.pid, "status"), text_.data(), text_.size());
         if (n > 0)
             procfs::parseStatusUid(std::string_view(text_.data(), static_cast<size_t>(n)), p.uid);
+        noteUser(p.uid);
     }
 
     const ssize_t n = procfs::readFile(proc_.get(), procfs::pidPath(path, p.pid, "cmdline"), text_.data(), kCommandLineCap);
@@ -701,6 +704,25 @@ void Collector::onHelperRecord(const helper::Record &record, std::string_view pa
         p->nextDrmRead = tick_ + 1;
 }
 
+void Collector::noteUser(uid_t uid)
+{
+    const auto it = std::lower_bound(users_.begin(), users_.end(), uid);
+    if (it != users_.end() && *it == uid)
+        return;
+    users_.insert(it, uid);
+    // Once per uid, here rather than on the UI thread: NSS may ask services (userdb, LDAP) that
+    // are slow to answer.
+    passwd entry{};
+    passwd *found = nullptr;
+    char buf[16 * 1024];
+    UserInfo &user = newUsers_.emplace_back();
+    user.uid = uid;
+    if (::getpwuid_r(uid, &entry, buf, sizeof buf, &found) == 0 && found)
+        user.name = found->pw_name;
+    else
+        user.name = std::to_string(uid);
+}
+
 void Collector::setKernelThreads(bool show)
 {
     kernelThreads_ = show;
@@ -728,6 +750,7 @@ void Collector::emit(Snapshot &out, bool rates, double seconds, bool gpuEnabled)
             continue;
         ProcessSample &s = out.processes.emplace_back();
         s.pid = p.pid;
+        s.uid = p.uid;
         s.startTime = p.startTime;
         s.group = p.group;
         s.section = p.section;
@@ -769,6 +792,7 @@ void Collector::emit(Snapshot &out, bool rates, double seconds, bool gpuEnabled)
         p.hasPrev = true;
     }
     apps_.takeNew(out.groups);
+    out.users.swap(newUsers_); // out.users was empty, so newUsers_ is now
     out.totals.gpu = gpuEnabled ? gpu_.total() : -1.0f;
     out.helperActive = helper_.active();
 }

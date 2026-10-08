@@ -1,6 +1,6 @@
 # Watchpoint
 
-A fast, native task manager for Linux, modelled on the Windows Task Manager: apps and processes with their CPU, memory, disk and GPU usage. C++23 and Qt 6 Widgets.
+A native task manager for Linux, modelled on the Windows Task Manager, focused on performance.
 
 ## Install
 
@@ -38,7 +38,8 @@ cmake --build build
 ./build/watchpoint
 ```
 
-Disk and GPU usage of processes you don't own is read by `watchpoint-helper`, which the package installs with the `cap_sys_ptrace` and `cap_dac_read_search` capabilities. Without them, the Disk column stays empty for those processes.
+Disk and GPU usage of processes you don't own is read by `watchpoint-helper`, which the package installs with the
+`cap_sys_ptrace` and `cap_dac_read_search` capabilities. Without them, the Disk column stays empty for those processes.
 
 ## License
 

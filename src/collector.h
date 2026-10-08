@@ -62,6 +62,7 @@ private:
     void scanDrmFds(Proc &p);
     bool readDrmFds(Proc &p); // whether any client was active
     void onHelperRecord(const helper::Record &record, std::string_view payload);
+    void noteUser(uid_t uid);
     void setKernelThreads(bool show);
     void emit(Snapshot &out, bool rates, double seconds, bool gpu);
     Proc *find(pid_t pid);
@@ -79,6 +80,8 @@ private:
     std::vector<Proc> next_;
     std::vector<pid_t> pids_;
     std::vector<std::pair<pid_t, uint64_t>> reaped_; // (parent pid, I/O bytes of the reaped child)
+    std::vector<uid_t> users_;      // ascending: uids whose name was looked up
+    std::vector<UserInfo> newUsers_; // looked up since the previous emit()
     std::vector<Disk> disks_;
     std::vector<char> dents_;
     std::vector<char> text_;
