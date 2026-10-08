@@ -528,15 +528,19 @@ void Collector::resolve(Proc &p)
     } else if (parent && apps_.inheritedByChildren(parent->group) && parent->cgroupGroup == p.cgroupGroup) {
         group = parent->group;
         section = parent->section;
-    } else if ((p.tentativeApp || p.cgroupSection == Section::Background) && parent && apps_.isApp(parent->group)) {
-        // Started by an application, outside a unit of its own: in a terminal tab's scope, or left
-        // behind in the launcher's unit when the app moved itself into a scope (Chromium, Electron).
+    } else if (parent && apps_.isApp(parent->group)
+               && (p.tentativeApp || p.cgroupSection == Section::Background
+                   || (parent->cgroupGroup == p.cgroupGroup && parent->group != p.cgroupGroup))) {
+        // Started by an application, outside a unit of its own: in a terminal tab's scope, left
+        // behind in the launcher's unit when the app moved itself into a scope (Chromium, Electron),
+        // or in the unit of the launcher its parent was attributed away from (below).
         group = parent->group;
         section = Section::Apps;
-    } else if (p.cgroupSection == Section::Background && parent && parent->userManager && joinedLater(p)) {
-        // A detached process that appeared in a running service: an application started by a
-        // launcher that does not give each app a unit of its own (e.g. Vicinae without a launch
-        // prefix). Attributed by its program.
+    } else if (p.cgroupSection != Section::System && parent && parent->userManager && joinedLater(p)) {
+        // A detached process that appeared in a running unit: an application started by a launcher
+        // that does not give each app a unit of its own (e.g. Vicinae without a launch prefix, run as
+        // a service or as an application itself, such as from Plasma's autostart). Attributed by its
+        // program.
         if (const uint32_t app = appOfExecutable(p)) {
             group = app;
             section = Section::Apps;
