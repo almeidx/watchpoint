@@ -36,6 +36,7 @@ qt_add_executable(watchpoint
     src/apps.cpp src/apps.h
     src/collector.cpp src/collector.h
     src/gpu.cpp src/gpu.h
+    src/headerview.cpp src/headerview.h
     src/helperclient.cpp src/helperclient.h
     src/helperprotocol.h
     src/itemdelegate.cpp src/itemdelegate.h

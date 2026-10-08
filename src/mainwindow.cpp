@@ -1,5 +1,6 @@
 #include "mainwindow.h"
 
+#include "headerview.h"
 #include "itemdelegate.h"
 #include "procfs.h"
 
@@ -219,6 +220,7 @@ void MainWindow::createToolBar()
 
 void MainWindow::setUpView(QTreeView *view, ProcessModel *model)
 {
+    view->setHeader(new HeaderView(view));
     view->setModel(model);
     view->setItemDelegate(new ItemDelegate(view));
     view->setCurrentIndex(QModelIndex()); // no row is current until the user picks one
