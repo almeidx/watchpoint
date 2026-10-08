@@ -94,7 +94,6 @@ jobs:
           if [ -f CHANGELOG.md ]; then
             {
               head -n 4 CHANGELOG.md
-              echo ""
               cat new_section.txt
               tail -n +5 CHANGELOG.md
             } > CHANGELOG.new.md

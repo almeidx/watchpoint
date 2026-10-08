@@ -14,7 +14,7 @@ sudo dnf install ./watchpoint-*.x86_64.rpm     # Fedora
 ### From source: Arch
 
 ```sh
-cd packaging && makepkg -si
+cd packaging && makepkg -sif
 ```
 
 ### From source: Fedora
@@ -22,9 +22,11 @@ cd packaging && makepkg -si
 ```sh
 sudo dnf install rpm-build
 sudo dnf builddep packaging/watchpoint.spec
-rpmbuild -bb --build-in-place packaging/watchpoint.spec
-sudo dnf install ~/rpmbuild/RPMS/*/watchpoint-[0-9]*.rpm
+rpmbuild -bb --build-in-place --define "_topdir $PWD/rpmbuild" packaging/watchpoint.spec
+sudo dnf install ./rpmbuild/RPMS/*/watchpoint-[0-9]*.rpm
 ```
+
+If already installed previously, first delete `rpmbuild` and use `dnf reinstall` instead.
 
 ## Build
 

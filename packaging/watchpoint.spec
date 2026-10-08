@@ -1,4 +1,5 @@
 Name:           watchpoint
+# Version, Release and the changelog are updated by .github/scripts/bump-version.sh when a release is prepared.
 Version:        0.1.0
 Release:        1%{?dist}
 Summary:        Fast, native task manager for Linux
@@ -44,5 +45,5 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{name}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{name}.svg
 
 %changelog
-* Thu Oct 08 2026 Rodrigo Almeida - 0.1.0-1
+* Thu Oct 08 2026 almeidx - 0.1.0-1
 - Initial package

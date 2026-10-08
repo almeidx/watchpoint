@@ -37,10 +37,30 @@ case "$prerelease_tag" in
     ;;
 esac
 
+# Like npm version, a major/minor/patch bump of a prerelease releases it when that satisfies the
+# bump: 0.1.1-rc.2 becomes 0.1.1 on patch, and 0.2.0-rc.1 becomes 0.2.0 on patch or minor.
 case "$bump" in
-  major) version="$((major + 1)).0.0" ;;
-  minor) version="$major.$((minor + 1)).0" ;;
-  patch) version="$major.$minor.$((patch + 1))" ;;
+  major)
+    if [ -n "$current_tag" ] && [ "$minor" -eq 0 ] && [ "$patch" -eq 0 ]; then
+      version="$major.0.0"
+    else
+      version="$((major + 1)).0.0"
+    fi
+    ;;
+  minor)
+    if [ -n "$current_tag" ] && [ "$patch" -eq 0 ]; then
+      version="$major.$minor.0"
+    else
+      version="$major.$((minor + 1)).0"
+    fi
+    ;;
+  patch)
+    if [ -n "$current_tag" ]; then
+      version="$major.$minor.$patch"
+    else
+      version="$major.$minor.$((patch + 1))"
+    fi
+    ;;
   prerelease)
     if [ -z "$current_tag" ]; then
       version="$major.$minor.$((patch + 1))-$prerelease_tag.1"

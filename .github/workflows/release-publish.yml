@@ -3,9 +3,6 @@ on:
   pull_request:
     types: [closed]
     branches: [main]
-concurrency:
-  group: release-publish
-  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -46,6 +43,10 @@ jobs:
     name: Create Tag & Release
     needs: [version, packages]
     runs-on: ubuntu-latest
+    # Not workflow-level: every closed PR starts this workflow, and a newer run cancels a pending one in its group.
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     env:
