@@ -1,0 +1,44 @@
+Name:           watchpoint
+Version:        0.1.0
+Release:        1%{?dist}
+Summary:        Fast, native task manager for Linux
+License:        Apache-2.0
+URL:            https://github.com/almeidx/watchpoint
+Source:         %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+
+BuildRequires:  cmake
+BuildRequires:  gcc-c++
+BuildRequires:  cmake(Qt6Widgets)
+BuildRequires:  desktop-file-utils
+# pkexec, to end processes owned by other users
+Recommends:     polkit
+
+%description
+Watchpoint shows the apps and processes on the system with their CPU, memory,
+disk and GPU usage, modelled on the Windows Task Manager.
+
+%prep
+%autosetup
+
+%build
+%cmake
+%cmake_build
+
+%install
+%cmake_install
+
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/%{name}.desktop
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/%{name}
+%dir %{_libexecdir}/%{name}
+# Reads the disk and GPU counters of processes the unprivileged GUI cannot inspect.
+%caps(cap_sys_ptrace,cap_dac_read_search=ep) %{_libexecdir}/%{name}/%{name}-helper
+%{_datadir}/applications/%{name}.desktop
+
+%changelog
+* Thu Oct 08 2026 Rodrigo Almeida - 0.1.0-1
+- Initial package

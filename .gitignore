@@ -3,3 +3,7 @@
 /packaging/src/
 /packaging/pkg/
 /packaging/*.pkg.tar.*
+# rpmbuild --build-in-place
+/redhat-linux-build/
+/debug*.list
+/elfbins.list

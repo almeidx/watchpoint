@@ -2,10 +2,21 @@
 
 A fast, native task manager for Linux, modelled on the Windows Task Manager: apps and processes with their CPU, memory, disk and GPU usage. C++23 and Qt 6 Widgets.
 
-## Install (Arch-based distributions)
+## Install
+
+### Arch
 
 ```sh
 cd packaging && makepkg -si
+```
+
+### Fedora
+
+```sh
+sudo dnf install rpm-build
+sudo dnf builddep packaging/watchpoint.spec
+rpmbuild -bb --build-in-place packaging/watchpoint.spec
+sudo dnf install ~/rpmbuild/RPMS/*/watchpoint-[0-9]*.rpm
 ```
 
 ## Build
