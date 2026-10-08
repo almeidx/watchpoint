@@ -13,7 +13,7 @@ int main(int argc, char *argv[])
     QApplication::setOrganizationName(u"watchpoint"_s);
     QApplication::setApplicationVersion(QStringLiteral(WATCHPOINT_VERSION));
     QGuiApplication::setDesktopFileName(u"watchpoint"_s);
-    QApplication::setWindowIcon(QIcon::fromTheme(u"utilities-system-monitor"_s));
+    QApplication::setWindowIcon(QIcon::fromTheme(u"watchpoint"_s));
 
     wp::MainWindow window;
     window.show();

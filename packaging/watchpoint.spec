@@ -10,6 +10,8 @@ BuildRequires:  cmake
 BuildRequires:  gcc-c++
 BuildRequires:  cmake(Qt6Widgets)
 BuildRequires:  desktop-file-utils
+# Owns the hicolor directories the icons install into.
+Requires:       hicolor-icon-theme
 # pkexec, to end processes owned by other users
 Recommends:     polkit
 
@@ -38,6 +40,8 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{name}.desktop
 # Reads the disk and GPU counters of processes the unprivileged GUI cannot inspect.
 %caps(cap_sys_ptrace,cap_dac_read_search=ep) %{_libexecdir}/%{name}/%{name}-helper
 %{_datadir}/applications/%{name}.desktop
+%{_datadir}/icons/hicolor/*/apps/%{name}.png
+%{_datadir}/icons/hicolor/*/apps/%{name}.svg
 
 %changelog
 * Thu Oct 08 2026 Rodrigo Almeida - 0.1.0-1
