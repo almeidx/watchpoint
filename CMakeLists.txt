@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
-project(watchpoint VERSION 0.1.0 DESCRIPTION "Task manager for Linux" LANGUAGES CXX)
+# Release version (semver, may carry a -alpha.N/-beta.N/-rc.N suffix). Bumped by
+# .github/scripts/bump-version.sh together with packaging/; project() only takes the numeric part.
+set(WATCHPOINT_VERSION 0.1.0)
+string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" WATCHPOINT_VERSION_NUMERIC "${WATCHPOINT_VERSION}")
+project(watchpoint VERSION ${WATCHPOINT_VERSION_NUMERIC} DESCRIPTION "Task manager for Linux" LANGUAGES CXX)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
@@ -46,7 +50,7 @@ qt_add_executable(watchpoint
 target_link_libraries(watchpoint PRIVATE Qt6::Widgets Threads::Threads ${CMAKE_DL_LIBS})
 target_link_options(watchpoint PRIVATE -Wl,--as-needed)
 target_compile_definitions(watchpoint PRIVATE
-    WATCHPOINT_VERSION="${PROJECT_VERSION}"
+    WATCHPOINT_VERSION="${WATCHPOINT_VERSION}"
     WATCHPOINT_HELPER_PATH="${WATCHPOINT_HELPER_PATH}"
     QT_NO_CAST_FROM_ASCII
     QT_NO_CAST_TO_ASCII

@@ -4,13 +4,20 @@ A fast, native task manager for Linux, modelled on the Windows Task Manager: app
 
 ## Install
 
-### Arch
+[Releases](https://github.com/almeidx/watchpoint/releases) have x86_64 packages for Arch Linux and Fedora:
+
+```sh
+sudo pacman -U watchpoint-*-x86_64.pkg.tar.zst # Arch
+sudo dnf install ./watchpoint-*.x86_64.rpm     # Fedora
+```
+
+### From source: Arch
 
 ```sh
 cd packaging && makepkg -si
 ```
 
-### Fedora
+### From source: Fedora
 
 ```sh
 sudo dnf install rpm-build
