@@ -5,7 +5,7 @@ Release:        1%{?dist}
 Summary:        Fast, native task manager for Linux
 License:        Apache-2.0
 URL:            https://github.com/almeidx/watchpoint
-Source:         %{url}/archive/v%{version}/%{name}-%{version}.tar.gz
+Source:         %{url}/archive/v%{version_no_tilde}/%{name}-%{version_no_tilde}.tar.gz
 
 BuildRequires:  cmake
 BuildRequires:  gcc-c++
@@ -21,7 +21,7 @@ Watchpoint shows the apps and processes on the system with their CPU, memory,
 disk and GPU usage, modelled on the Windows Task Manager.
 
 %prep
-%autosetup
+%autosetup -n %{name}-%{version_no_tilde}
 
 %build
 %cmake
