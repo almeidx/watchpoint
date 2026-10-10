@@ -21,8 +21,9 @@ public:
     struct Placement {
         uint32_t group = 0;
         Section section = Section::System;
-        // An application unit without a .desktop entry (e.g. a terminal's per-tab scope): the
-        // process joins its parent's application when there is one.
+        // An application unit not named after a .desktop entry's id (e.g. one named after its
+        // program, or a terminal's per-tab scope): the process joins its parent's application when
+        // there is one, before any application matched from the unit name.
         bool tentativeApp = false;
         // The unit of the user's service manager (systemd --user) itself: the parent of every
         // process that detached from the service that started it.

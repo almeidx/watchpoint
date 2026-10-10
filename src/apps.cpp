@@ -368,13 +368,25 @@ AppRegistry::UnitGroup AppRegistry::appGroup(std::string_view unit)
         }
     }
     if (result.group == 0 && !name.ids.empty()) {
-        // Not a registered application: e.g. a terminal's per-tab scope, or the scope a
-        // Chromium-based app moves itself into. Its processes join their parent's application when
-        // there is one (see Collector); otherwise the launcher named in the unit, if that is an
-        // installed application ("ghostty" -> com.mitchellh.ghostty); otherwise a group of their own,
-        // named after its first process.
+        // Not named after a registered application's desktop-file id: e.g. a unit named after the
+        // program it runs (KIO starts "app-dolphin@<uuid>.service"), a terminal's per-tab scope, or
+        // the scope a Chromium-based app moves itself into. Its processes join their parent's
+        // application when there is one (see Collector); otherwise the installed application whose
+        // id ends in an undotted id candidate ("dolphin" -> org.kde.dolphin; dotted candidates such
+        // as Chromium's default "org.chromium.Chromium" are left to the parent); otherwise the
+        // launcher named in the unit, if that is an installed application ("ghostty" ->
+        // com.mitchellh.ghostty); otherwise a group of their own, named after its first process.
         result.tentative = true;
-        if (!name.launcher.empty()) {
+        for (const std::string &id : name.ids) {
+            if (id.contains('.'))
+                continue;
+            const std::string alias = desktopIdWithSuffix(id);
+            if (const DesktopEntry *entry = alias.empty() ? nullptr : desktopEntry(alias)) {
+                result.group = applicationGroup(alias, *entry);
+                break;
+            }
+        }
+        if (result.group == 0 && !name.launcher.empty()) {
             std::string id = name.launcher;
             const DesktopEntry *entry = desktopEntry(id);
             if (!entry) {
