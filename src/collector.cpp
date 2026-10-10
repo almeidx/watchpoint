@@ -149,7 +149,7 @@ Collector::Collector()
     , meminfo_(::open("/proc/meminfo", O_RDONLY | O_CLOEXEC))
     , diskstats_(::open("/proc/diskstats", O_RDONLY | O_CLOEXEC))
     , dents_(64 * 1024)
-    , text_(16 * 1024)
+    , text_(64 * 1024) // one pread of /proc/stat or /proc/diskstats must not be truncated on large systems
 {
     if (const long ticks = ::sysconf(_SC_CLK_TCK); ticks > 0)
         nsPerTick_ = 1'000'000'000 / static_cast<uint64_t>(ticks);
