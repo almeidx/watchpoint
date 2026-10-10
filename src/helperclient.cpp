@@ -45,6 +45,7 @@ bool HelperClient::start(const std::vector<std::string> &candidates)
         posix_spawn_file_actions_init(&actions);
         posix_spawn_file_actions_adddup2(&actions, sockets[1], STDIN_FILENO);
         posix_spawn_file_actions_adddup2(&actions, sockets[1], STDOUT_FILENO);
+        posix_spawn_file_actions_addclosefrom_np(&actions, 3); // the helper inherits only stdio
         char *argv[] = {const_cast<char *>(path.c_str()), nullptr};
         char *envp[] = {nullptr};
         const int spawned = ::posix_spawn(&child_, path.c_str(), &actions, nullptr, argv, envp);
