@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+## [0.1.1-alpha.1] - 2026-10-10
+
+- fix: group apps launched by program name with their desktop entry
+- chore: add clang-tidy, fix its findings and check it in CI
+- style: format with clang-format and check it in CI
+- refactor: share realPath and baseName in src/paths.h
+- perf: bound the app unit cache without regrouping running apps
+- perf: only visit groups with running processes on each refresh
+- fix: rpm Source URL and source directory for pre-releases
+- fix: don't let watchpoint-helper inherit the GUI's file descriptors
+- fix: read /proc/stat and /proc/diskstats whole on large systems
+- fix: show processes that take over a hidden kernel thread's pid
+- fix: prevent layout shift when sorting columns in the header
+- feat: add processes tab
+- fix: stale source-build installs, hicolor dependency and release flow
+- feat: add custom icon
+- fix: attribute apps launched from a launcher running as an app unit
+- feat: add ci/cd
+- chore: add rpm packaging
+- first commit
+
