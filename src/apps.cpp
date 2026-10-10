@@ -21,6 +21,10 @@ namespace {
 
 constexpr auto npos = std::string_view::npos;
 
+// Transient app units are named at random (a scope per terminal tab or launch), so their cache
+// entries would accumulate for the life of the process.
+constexpr size_t kMaxCachedUnits = 4096; // dropped all at once; any unit is re-derived on demand
+
 std::string envOr(const char *name, std::string fallback)
 {
     const char *value = std::getenv(name);
@@ -397,13 +401,22 @@ AppRegistry::UnitGroup AppRegistry::appGroup(std::string_view unit)
                 result.group = applicationGroup(id, *entry);
         }
         if (result.group == 0) {
-            GroupInfo info;
-            info.kind = GroupKind::App;
-            info.section = Section::Apps;
-            info.icon = name.ids.front();
-            result.group = intern("a?:" + unitName, std::move(info));
+            // Looked up first: after an eviction from appUnits_, a unit still running must get
+            // back the group its processes are in.
+            std::string key = "a?:" + unitName;
+            if (const auto it = byKey_.find(key); it != byKey_.end()) {
+                result.group = it->second;
+            } else {
+                GroupInfo info;
+                info.kind = GroupKind::App;
+                info.section = Section::Apps;
+                info.icon = name.ids.front();
+                result.group = intern(std::move(key), std::move(info));
+            }
         }
     }
+    if (appUnits_.size() >= kMaxCachedUnits)
+        appUnits_.clear();
     appUnits_.emplace(std::move(unitName), result);
     return result;
 }
