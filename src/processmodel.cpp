@@ -149,10 +149,9 @@ void ProcessModel::setActive(bool active)
     if (!active) {
         // Until the next rebuild(), rows outside the layout are deleted as soon as their process
         // exits (see retire()): group membership, which includes them, must not outlive the layout.
-        for (const auto &group : groups_) {
-            if (group)
-                group->members.clear();
-        }
+        // liveGroups_ stays: the next rebuild() still has to reset these groups' layout state.
+        for (GroupRow *group : liveGroups_)
+            group->members.clear();
         return;
     }
     rebuild();
@@ -250,12 +249,12 @@ void ProcessModel::rebuild()
 {
     if (!active_)
         return;
-    for (const auto &group : groups_) {
-        if (group) {
-            group->members.clear();
-            group->nextChildren.clear();
-            group->nextParent = nullptr;
-        }
+    // Every group outside liveGroups_ has empty members and nextChildren and a null nextParent, so
+    // resetting the previous build's live groups resets them all.
+    for (GroupRow *group : liveGroups_) {
+        group->members.clear();
+        group->nextChildren.clear();
+        group->nextParent = nullptr;
     }
     for (SectionRow &section : sections_) {
         section.nextChildren.clear();
@@ -315,9 +314,17 @@ void ProcessModel::rebuild()
     commit(root_);
     for (SectionRow &section : sections_)
         commit(section);
-    for (const auto &group : groups_) {
-        if (group && (group->parent || group->nextParent))
-            commit(*group);
+    // Each group is committed once: commit() swaps, so a second one would undo the first.
+    for (GroupRow *group : nextShownGroups_)
+        commit(*group);
+    for (GroupRow *group : shownGroups_) {
+        if (group->nextParent)
+            continue;
+        // Leaving the layout: not swapped, which would park its old children (rows possibly freed
+        // below) in nextChildren. A group without members is not in liveGroups_, so nothing would
+        // clear them, and its next appearance would lay out freed rows again.
+        group->parent = nullptr;
+        group->children.clear();
     }
     for (const auto &row : rows_) {
         row->parent = row->nextParent;
@@ -342,19 +349,21 @@ void ProcessModel::rebuild()
 void ProcessModel::layOutGroups()
 {
     loose_.clear();
+    liveGroups_.clear();
     for (const auto &row : rows_) {
         GroupRow *group = row->group < groups_.size() ? groups_[row->group].get() : nullptr;
+        if (group && group->members.empty())
+            liveGroups_.push_back(group);
         (group ? group->members : loose_).push_back(row.get()); // stays in pid order
     }
+    // In id order, as nextShownGroups_ then is: an unchanged layout compares equal to the last.
+    std::ranges::sort(liveGroups_, {}, &GroupRow::id);
 
     const bool filtering = !filter_.isEmpty();
     const auto parentFor = [this](Section section) -> Node & {
         return groupByType_ ? static_cast<Node &>(sections_[static_cast<size_t>(section)]) : root_;
     };
-    for (const auto &owned : groups_) {
-        GroupRow *group = owned.get();
-        if (!group || group->members.empty())
-            continue;
+    for (GroupRow *group : liveGroups_) {
         Metrics sum;
         bool allStopped = true;
         for (const ProcessRow *member : group->members) {

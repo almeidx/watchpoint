@@ -154,7 +154,10 @@ private:
     std::vector<std::unique_ptr<ProcessRow>> mergedRows_;
     std::vector<std::unique_ptr<ProcessRow>> dead_; // left the processes while in the layout
     std::vector<ProcessRow *> loose_;
-    std::vector<std::unique_ptr<GroupRow>> groups_; // index: group id (0 unused)
+    std::vector<std::unique_ptr<GroupRow>> groups_; // index: group id (0 unused); never shrinks
+    // The groups the latest layOutGroups() gave members, ascending id: the only ones rebuild()
+    // resets, so that a tick costs what is running rather than every group ever created.
+    std::vector<GroupRow *> liveGroups_;
     std::vector<GroupRow *> shownGroups_;
     std::vector<GroupRow *> nextShownGroups_;
     std::unordered_map<uid_t, QString> users_;
