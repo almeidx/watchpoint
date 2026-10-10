@@ -48,6 +48,7 @@ private:
     void listPids();
     bool admit(Proc &p, pid_t pid, bool rates, uint64_t now);
     bool refresh(Proc &p, uint64_t now);
+    bool stillHiddenThread(const Proc &p);
     void applyStat(Proc &p, const procfs::Stat &stat);
     void readCounters(Proc &p, const procfs::Stat &stat, uint64_t now);
     bool ioDue(const Proc &p) const;

@@ -24,6 +24,7 @@ constexpr uint64_t kSettleNs = 3'000'000'000;   // re-examine young processes on
 constexpr uint32_t kRescanTicks = 64;           // DRM descriptor rescan period per process
 constexpr uint32_t kIdleDrmTicks = 4;           // fdinfo of idle GPU clients is read this rarely
 constexpr uint32_t kIdleIoTicks = 4;            // I/O counters of processes that did not run, likewise
+constexpr uint32_t kHiddenCheckTicks = 16;      // a hidden kernel thread's pid is re-checked for a takeover this often
 constexpr size_t kCommandLineCap = 4096;
 
 uint64_t boottimeNs()
@@ -205,7 +206,8 @@ void Collector::collect(Snapshot &out, const Options &options, bool baseline)
             retire(procs_[i++]);
         if (i < procs_.size() && procs_[i].pid == pid) {
             Proc &p = procs_[i++];
-            if ((p.kernelThread && !kernelThreads_) || refresh(p, now)) {
+            const bool hidden = p.kernelThread && !kernelThreads_;
+            if (hidden ? stillHiddenThread(p) : refresh(p, now)) {
                 next_.push_back(std::move(p));
                 continue;
             }
@@ -375,6 +377,20 @@ bool Collector::admit(Proc &p, pid_t pid, bool rates, uint64_t now)
     }
     readCounters(p, stat, now);
     return true;
+}
+
+// Hidden kernel threads hold no descriptor and are not re-read each sample. If one exits and another
+// process takes its pid before the next sample, only the start time tells them apart, so it is
+// checked every kHiddenCheckTicks ticks (staggered by pid).
+bool Collector::stillHiddenThread(const Proc &p)
+{
+    if ((tick_ + static_cast<uint32_t>(p.pid)) % kHiddenCheckTicks != 0)
+        return true;
+    char path[48];
+    const ssize_t n = procfs::readFile(proc_.get(), procfs::pidPath(path, p.pid, "stat"), text_.data(), text_.size());
+    procfs::Stat stat;
+    const bool parsed = n > 0 && procfs::parseStat(std::string_view(text_.data(), static_cast<size_t>(n)), stat);
+    return parsed && stat.startTime == p.startTime;
 }
 
 bool Collector::refresh(Proc &p, uint64_t now)
