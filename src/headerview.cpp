@@ -9,10 +9,7 @@ namespace wp {
 
 using namespace Qt::StringLiterals;
 
-HeaderView::HeaderView(QWidget *parent)
-    : QHeaderView(Qt::Horizontal, parent)
-{
-}
+HeaderView::HeaderView(QWidget *parent) : QHeaderView(Qt::Horizontal, parent) {}
 
 QSize HeaderView::sizeHint() const
 {

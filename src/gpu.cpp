@@ -209,10 +209,10 @@ void GpuMonitor::setNvmlEnabled(bool enabled)
     int (*handleByIndex)(unsigned int, NvmlDevice *) = nullptr;
     int (*pciInfo)(NvmlDevice, NvmlPciInfo *) = nullptr;
     int (*shutdown)() = nullptr;
-    const bool complete = resolve(init, "nvmlInit_v2") && resolve(shutdown, "nvmlShutdown")
-        && resolve(count, "nvmlDeviceGetCount_v2") && resolve(handleByIndex, "nvmlDeviceGetHandleByIndex_v2")
-        && resolve(nvml->utilizationRates, "nvmlDeviceGetUtilizationRates")
-        && resolve(nvml->processUtilization, "nvmlDeviceGetProcessUtilization");
+    const bool complete = resolve(init, "nvmlInit_v2") && resolve(shutdown, "nvmlShutdown") && resolve(count, "nvmlDeviceGetCount_v2")
+                       && resolve(handleByIndex, "nvmlDeviceGetHandleByIndex_v2")
+                       && resolve(nvml->utilizationRates, "nvmlDeviceGetUtilizationRates")
+                       && resolve(nvml->processUtilization, "nvmlDeviceGetProcessUtilization");
     if (!complete || init() != kNvmlSuccess) {
         nvmlFailed_ = true;
         return;
@@ -410,9 +410,8 @@ void GpuMonitor::sampleNvml(bool memory)
                 }
                 // One sample per process is documented; end() sums per pid, so keep only the largest.
                 const auto range = samples_.begin() + static_cast<ptrdiff_t>(first);
-                std::sort(range, samples_.end(), [](const Sample &a, const Sample &b) {
-                    return a.pid != b.pid ? a.pid < b.pid : a.percent > b.percent;
-                });
+                std::sort(range, samples_.end(),
+                          [](const Sample &a, const Sample &b) { return a.pid != b.pid ? a.pid < b.pid : a.percent > b.percent; });
                 samples_.erase(std::unique(range, samples_.end(), [](const Sample &a, const Sample &b) { return a.pid == b.pid; }),
                                samples_.end());
             }
@@ -452,8 +451,7 @@ void GpuMonitor::end()
         while (i < samples_.size() && samples_[i].pid == usage.pid) {
             const uint8_t device = samples_[i].device, engine = samples_[i].engine;
             float percent = 0;
-            for (; i < samples_.size() && samples_[i].pid == usage.pid && samples_[i].device == device
-                   && samples_[i].engine == engine;
+            for (; i < samples_.size() && samples_[i].pid == usage.pid && samples_[i].device == device && samples_[i].engine == engine;
                  ++i) {
                 percent += samples_[i].percent;
                 usage.memory += samples_[i].memory;
@@ -462,9 +460,8 @@ void GpuMonitor::end()
                 continue;
             usage.percent = std::max(usage.percent, std::min(percent, 100.0f));
             if (device < devices_.size()) {
-                const auto it = std::find_if(engineTotals.begin(), engineTotals.end(), [&](const auto &t) {
-                    return std::get<0>(t) == device && std::get<1>(t) == engine;
-                });
+                const auto it = std::find_if(engineTotals.begin(), engineTotals.end(),
+                                             [&](const auto &t) { return std::get<0>(t) == device && std::get<1>(t) == engine; });
                 if (it != engineTotals.end())
                     std::get<2>(*it) += percent;
                 else

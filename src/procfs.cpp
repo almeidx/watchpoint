@@ -62,8 +62,7 @@ bool parseStat(std::string_view text, Stat &out)
     // "pid (comm) S ppid ...": comm may contain spaces and parentheses, so it ends at the last ')'.
     const size_t open = text.find('(');
     const size_t close = text.rfind(')');
-    if (open == std::string_view::npos || close == std::string_view::npos || close < open
-        || close + 3 > text.size())
+    if (open == std::string_view::npos || close == std::string_view::npos || close < open || close + 3 > text.size())
         return false;
     out.comm = std::string_view(text.data() + open + 1, close - open - 1);
     std::string_view s(text.data() + close + 2, text.size() - close - 2);

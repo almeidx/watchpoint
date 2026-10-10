@@ -65,10 +65,10 @@ inline bool ioCounters(std::string_view text, IoCounters &out)
 {
     int found = 0;
     forEachField(text, [&](std::string_view key, std::string_view value) {
-        uint64_t *dst = key == "read_bytes"                ? &out.readBytes
-                      : key == "write_bytes"               ? &out.writeBytes
-                      : key == "cancelled_write_bytes"     ? &out.cancelledWriteBytes
-                                                           : nullptr;
+        uint64_t *dst = key == "read_bytes"            ? &out.readBytes
+                      : key == "write_bytes"           ? &out.writeBytes
+                      : key == "cancelled_write_bytes" ? &out.cancelledWriteBytes
+                                                       : nullptr;
         if (dst && number(value, *dst))
             ++found;
     });

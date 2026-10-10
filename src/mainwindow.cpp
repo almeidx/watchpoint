@@ -99,15 +99,13 @@ MainWindow::MainWindow()
     restoreSettings();
 
     const bool gpuMemory = columnShown(ProcessModel::GpuMemory);
-    const Sampler::Settings settings{std::chrono::milliseconds(speed_->checkedAction()->data().toInt()),
-                                     kernelThreads_->isChecked(), gpuMemory || columnShown(ProcessModel::Gpu), gpuMemory};
-    sampler_ = std::make_unique<Sampler>(settings, [this] {
-        QMetaObject::invokeMethod(this, &MainWindow::onSnapshot, Qt::QueuedConnection);
-    });
+    const Sampler::Settings settings{std::chrono::milliseconds(speed_->checkedAction()->data().toInt()), kernelThreads_->isChecked(),
+                                     gpuMemory || columnShown(ProcessModel::Gpu), gpuMemory};
+    sampler_ = std::make_unique<Sampler>(settings,
+                                         [this] { QMetaObject::invokeMethod(this, &MainWindow::onSnapshot, Qt::QueuedConnection); });
 
-    connect(speed_, &QActionGroup::triggered, this, [this](QAction *action) {
-        sampler_->setInterval(std::chrono::milliseconds(action->data().toInt()));
-    });
+    connect(speed_, &QActionGroup::triggered, this,
+            [this](QAction *action) { sampler_->setInterval(std::chrono::milliseconds(action->data().toInt())); });
     connect(kernelThreads_, &QAction::toggled, this, [this](bool on) { sampler_->setKernelThreads(on); });
     connect(groupByType_, &QAction::toggled, this, [this](bool on) {
         appsView_->setRootIsDecorated(!on);

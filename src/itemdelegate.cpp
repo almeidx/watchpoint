@@ -17,15 +17,15 @@ void ItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
     const bool selected = opt.state & QStyle::State_Selected;
     if (opt.features & QStyleOptionViewItem::HasDecoration) {
         const QIcon::Mode mode = !enabled ? QIcon::Disabled : selected ? QIcon::Selected : QIcon::Normal;
-        opt.icon.paint(painter, style->subElementRect(QStyle::SE_ItemViewItemDecoration, &opt, widget),
-                       opt.decorationAlignment, mode, QIcon::Off);
+        opt.icon.paint(painter, style->subElementRect(QStyle::SE_ItemViewItemDecoration, &opt, widget), opt.decorationAlignment, mode,
+                       QIcon::Off);
     }
     if (opt.text.isEmpty())
         return;
 
     const int margin = style->pixelMetric(QStyle::PM_FocusFrameHMargin, nullptr, widget) + 1;
     const QRect rect = style->subElementRect(QStyle::SE_ItemViewItemText, &opt, widget).adjusted(margin, 0, -margin, 0);
-    const QPalette::ColorGroup group = !enabled ? QPalette::Disabled
+    const QPalette::ColorGroup group = !enabled                           ? QPalette::Disabled
                                      : (opt.state & QStyle::State_Active) ? QPalette::Normal
                                                                           : QPalette::Inactive;
     painter->setPen(opt.palette.color(group, selected ? QPalette::HighlightedText : QPalette::Text));

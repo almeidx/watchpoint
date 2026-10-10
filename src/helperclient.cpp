@@ -59,8 +59,7 @@ bool HelperClient::start(const std::vector<std::string> &candidates)
         socket_ = sockets[0];
         begin_ = end_ = 0;
         helper::Hello hello{};
-        if (readExact(&hello, sizeof hello) && hello.magic == helper::kMagic && hello.version == helper::kVersion
-            && hello.privileged == 1)
+        if (readExact(&hello, sizeof hello) && hello.magic == helper::kMagic && hello.version == helper::kVersion && hello.privileged == 1)
             return true;
         stop();
     }
@@ -145,8 +144,7 @@ void HelperClient::stop()
     }
     if (child_ > 0) {
         ::kill(child_, SIGKILL);
-        while (::waitpid(child_, nullptr, 0) < 0 && errno == EINTR) {
-        }
+        while (::waitpid(child_, nullptr, 0) < 0 && errno == EINTR) {}
         child_ = -1;
     }
     begin_ = end_ = 0;

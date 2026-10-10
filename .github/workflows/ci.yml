@@ -14,3 +14,15 @@ jobs:
   packages:
     name: Packages
     uses: ./.github/workflows/packages.yml
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    # Pinned, unlike the package builds: formatting and clang-tidy findings change between LLVM
+    # releases. Bump deliberately, together with the fixes the new version asks for.
+    container: fedora:44
+    steps:
+      - name: Install tools
+        run: dnf -y install clang-tools-extra
+      - uses: actions/checkout@v7
+      - name: Check formatting
+        run: clang-format --dry-run --Werror src/*.cpp src/*.h helper/main.cpp

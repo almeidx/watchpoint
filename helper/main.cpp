@@ -228,8 +228,7 @@ bool confineSyscalls()
 #else
 #error "watchpoint-helper: define the seccomp audit arch for this architecture"
 #endif
-#define WP_ALLOW(name) \
-    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_##name, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
+#define WP_ALLOW(name) BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_##name, 0, 1), BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)
     sock_filter filter[] = {
         BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, arch)),
         BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, arch, 1, 0),
@@ -268,17 +267,18 @@ int main()
         return 0;
     for (;;) {
         RequestHeader header;
-        if (!readExact(&header, sizeof header) || header.count > kMaxItems
-            || !readExact(g_items, header.count * sizeof(Item)))
+        if (!readExact(&header, sizeof header) || header.count > kMaxItems || !readExact(g_items, header.count * sizeof(Item)))
             return 0;
         for (uint32_t i = 0; i < header.count; ++i) {
             const auto [pid, fd] = g_items[i];
             if (pid <= 0)
                 continue;
+            // clang-format off
             const bool ok = fd == kIo     ? handleIo(pid)
                           : fd == kScanDrm ? handleScan(pid)
                           : fd >= 0        ? handleFd(pid, fd)
                                            : true;
+            // clang-format on
             if (!ok)
                 return 0;
         }

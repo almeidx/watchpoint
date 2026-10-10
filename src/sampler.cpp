@@ -17,10 +17,8 @@ constexpr auto kWarmup = 250ms;
 // processes that are still alive).
 void carryOver(Snapshot &older, Snapshot &newer)
 {
-    newer.groups.insert(newer.groups.begin(), std::make_move_iterator(older.groups.begin()),
-                        std::make_move_iterator(older.groups.end()));
-    newer.users.insert(newer.users.begin(), std::make_move_iterator(older.users.begin()),
-                       std::make_move_iterator(older.users.end()));
+    newer.groups.insert(newer.groups.begin(), std::make_move_iterator(older.groups.begin()), std::make_move_iterator(older.groups.end()));
+    newer.users.insert(newer.users.begin(), std::make_move_iterator(older.users.begin()), std::make_move_iterator(older.users.end()));
     auto it = newer.processes.begin();
     for (const ProcessSample &old : older.processes) {
         if (old.info < 0)

@@ -119,8 +119,7 @@ void ProcessModel::apply(const Snapshot &snapshot)
         row->uid = sample.uid;
         row->section = sample.section;
         row->state = sample.state;
-        row->metrics = {sample.cpu, sample.gpu, sample.memory, sample.gpuMemory, std::max(sample.diskRate, 0.0),
-                        sample.diskRate >= 0};
+        row->metrics = {sample.cpu, sample.gpu, sample.memory, sample.gpuMemory, std::max(sample.diskRate, 0.0), sample.diskRate >= 0};
         if (sample.info >= 0) {
             const ProcessInfo &info = snapshot.infos[static_cast<size_t>(sample.info)];
             row->name = QString::fromStdString(info.name);
@@ -189,8 +188,8 @@ void ProcessModel::setPalette(const QPalette &palette, const QFont &font)
     for (int i = 0; i < kHeatLevels; ++i) {
         const float a = low + (high - low) * static_cast<float>(i) / (kHeatLevels - 1);
         const auto mix = [a](float from, float to) { return from + (to - from) * a; };
-        heat_[static_cast<size_t>(i)] = QBrush(QColor::fromRgbF(mix(base.redF(), hot.redF()), mix(base.greenF(), hot.greenF()),
-                                                                mix(base.blueF(), hot.blueF())));
+        heat_[static_cast<size_t>(i)] = QBrush(
+            QColor::fromRgbF(mix(base.redF(), hot.redF()), mix(base.greenF(), hot.greenF()), mix(base.blueF(), hot.blueF())));
     }
     bold_ = font;
     bold_.setBold(true);
@@ -381,7 +380,7 @@ void ProcessModel::layOutGroups()
         group->metrics = sum;
         group->pid = group->members.front()->pid;
         group->state = allStopped ? 'T' : 0;
-        group->name = !group->fixedName.isEmpty() ? group->fixedName
+        group->name = !group->fixedName.isEmpty()           ? group->fixedName
                     : group->groupKind == GroupKind::Kernel ? tr("Kernel threads")
                                                             : group->members.front()->name;
 
@@ -670,9 +669,9 @@ QVariant ProcessModel::data(const QModelIndex &index, int role) const
             return {};
         if (role == Qt::DisplayRole) {
             const auto section = static_cast<const SectionRow *>(node)->section;
-            const QString title = section == Section::Apps     ? tr("Apps")
+            const QString title = section == Section::Apps       ? tr("Apps")
                                 : section == Section::Background ? tr("Background processes")
-                                                                  : tr("System processes");
+                                                                 : tr("System processes");
             return u"%1 (%2)"_s.arg(title).arg(node->children.size());
         }
         if (role == Qt::FontRole)

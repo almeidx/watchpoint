@@ -311,7 +311,8 @@ void Collector::sampleTotals(Totals &totals, bool rates, double seconds)
             continue;
         }
         if (disk->physical && rates && f[9] >= disk->ioMs)
-            totals.disk = std::max(totals.disk, std::min(100.0f, static_cast<float>(static_cast<double>(f[9] - disk->ioMs) / (seconds * 10.0))));
+            totals.disk = std::max(totals.disk,
+                                   std::min(100.0f, static_cast<float>(static_cast<double>(f[9] - disk->ioMs) / (seconds * 10.0))));
         disk->ioMs = f[9];
     }
 }
@@ -405,8 +406,7 @@ bool Collector::refresh(Proc &p, uint64_t now)
     }
     const ssize_t n = procfs::reread(p.statFd.get(), text_.data(), text_.size());
     procfs::Stat stat;
-    if (n <= 0 || !procfs::parseStat(std::string_view(text_.data(), static_cast<size_t>(n)), stat)
-        || stat.startTime != p.startTime)
+    if (n <= 0 || !procfs::parseStat(std::string_view(text_.data(), static_cast<size_t>(n)), stat) || stat.startTime != p.startTime)
         return false;
     applyStat(p, stat);
     if (!p.kernelThread)
@@ -629,9 +629,8 @@ void Collector::sampleDevices(const Options &options, bool gpu, uint64_t now)
         }
     }
     if (!helper_.empty()) {
-        const bool ok = helper_.exchange([this](const helper::Record &record, std::string_view payload) {
-            onHelperRecord(record, payload);
-        });
+        const bool ok = helper_.exchange(
+            [this](const helper::Record &record, std::string_view payload) { onHelperRecord(record, payload); });
         if (!ok) {
             for (Proc &p : procs_) {
                 if (p.io == Proc::Io::Helper) {

@@ -249,10 +249,7 @@ void forEachVdfValue(std::string_view text, std::string_view key, F &&f)
 
 } // namespace
 
-AppRegistry::AppRegistry()
-    : uid_(::getuid())
-    , home_(envOr("HOME", {}))
-    , scratch_(64 * 1024)
+AppRegistry::AppRegistry() : uid_(::getuid()), home_(envOr("HOME", {})), scratch_(64 * 1024)
 {
     const std::string dataHome = envOr("XDG_DATA_HOME", home_ + "/.local/share");
     const std::string configHome = envOr("XDG_CONFIG_HOME", home_ + "/.config");
@@ -265,11 +262,10 @@ AppRegistry::AppRegistry()
     for (const std::string &dir : splitList(envOr("XDG_CONFIG_DIRS", "/etc/xdg")))
         autostartDirs_.push_back(dir + "/autostart");
 
-    userUnitDirs_ = {configHome + "/systemd/user", "/etc/systemd/user", runtime + "/systemd/transient",
-                     runtime + "/systemd/user", "/run/systemd/user", dataHome + "/systemd/user",
-                     "/usr/local/lib/systemd/user", "/usr/lib/systemd/user"};
-    systemUnitDirs_ = {"/etc/systemd/system", "/run/systemd/transient", "/run/systemd/system",
-                       "/usr/local/lib/systemd/system", "/usr/lib/systemd/system"};
+    userUnitDirs_ = {configHome + "/systemd/user", "/etc/systemd/user",        runtime + "/systemd/transient", runtime + "/systemd/user",
+                     "/run/systemd/user",          dataHome + "/systemd/user", "/usr/local/lib/systemd/user",  "/usr/lib/systemd/user"};
+    systemUnitDirs_ = {"/etc/systemd/system", "/run/systemd/transient", "/run/systemd/system", "/usr/local/lib/systemd/system",
+                       "/usr/lib/systemd/system"};
 
     std::string locale = envOr("LC_ALL", envOr("LC_MESSAGES", envOr("LANG", {})));
     locale = locale.substr(0, locale.find_first_of(".@"));
@@ -490,8 +486,7 @@ const AppRegistry::AppIndex &AppRegistry::appIndex()
 
             size_t first = 0;
             if (!args.empty() && paths::baseName(args.front()) == "env") { // env [NAME=value]... program
-                for (first = 1; first < args.size() && args[first].find('=') != std::string::npos; ++first) {
-                }
+                for (first = 1; first < args.size() && args[first].find('=') != std::string::npos; ++first) {}
             }
             if (first >= args.size())
                 continue;
@@ -581,8 +576,7 @@ std::string AppRegistry::unitDescription(std::string_view unit, bool userManager
             });
             std::string expanded;
             for (size_t i = 0; i < description.size(); ++i) {
-                if (description[i] == '%' && i + 1 < description.size()
-                    && (description[i + 1] == 'i' || description[i + 1] == 'I')) {
+                if (description[i] == '%' && i + 1 < description.size() && (description[i + 1] == 'i' || description[i + 1] == 'I')) {
                     expanded += instance;
                     ++i;
                 } else {
