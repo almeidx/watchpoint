@@ -514,7 +514,10 @@ const AppRegistry::DesktopEntry *AppRegistry::desktopEntry(const std::string &id
         const auto lookup = [&](const std::vector<std::string> &dirs) {
             for (const std::string &dir : dirs) {
                 const std::string_view text = readText(dir + '/' + id + ".desktop");
-                if (!text.empty() && (it->second = parseDesktopEntry(text)))
+                if (text.empty())
+                    continue;
+                it->second = parseDesktopEntry(text);
+                if (it->second)
                     return true;
             }
             return false;

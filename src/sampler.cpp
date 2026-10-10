@@ -41,7 +41,7 @@ Sampler::Sampler(const Settings &settings, std::function<void()> notify)
     , kernelThreads_(settings.kernelThreads)
     , gpu_(settings.gpu)
     , gpuMemory_(settings.gpuMemory)
-    , thread_([this](std::stop_token stop) { run(stop); })
+    , thread_([this](const std::stop_token &stop) { run(stop); })
 {
 }
 
@@ -103,7 +103,7 @@ void Sampler::wake()
     wakeup_.notify_one();
 }
 
-void Sampler::run(std::stop_token stop)
+void Sampler::run(const std::stop_token &stop)
 {
     collector_->startHelper();
     bool first = true;

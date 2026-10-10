@@ -35,7 +35,7 @@ void ItemDelegate::paint(QPainter *painter, const QStyleOptionViewItem &option, 
     // rect.width() characters can show: shaping the rest would be wasted work.
     const QFontMetrics &metrics = opt.fontMetrics;
     const QString text = opt.text.size() > rect.width() ? opt.text.left(rect.width() + 1) : opt.text;
-    painter->drawText(rect, int(opt.displayAlignment) | Qt::TextSingleLine,
+    painter->drawText(rect, static_cast<int>(opt.displayAlignment) | Qt::TextSingleLine,
                       metrics.horizontalAdvance(text) <= rect.width() ? text : metrics.elidedText(text, opt.textElideMode, rect.width()));
 }
 

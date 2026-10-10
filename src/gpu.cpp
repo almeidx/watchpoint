@@ -311,12 +311,10 @@ GpuMonitor::Client GpuMonitor::addFdinfo(pid_t pid, std::string_view text)
             isClient = parse::number(value, clientId);
         } else if (field("engine-capacity-")) {
             parse::number(value, counter(key).capacity);
-        } else if (field("engine-")) {
+        } else if (field("engine-") || field("cycles-")) {
             parse::number(value, counter(key).value);
         } else if (field("total-cycles-")) {
             parse::number(value, counter(key).total);
-        } else if (field("cycles-")) {
-            parse::number(value, counter(key).value);
         } else if (field("resident-")) {
             if (dedicatedRegion(key)) {
                 resident += parseSize(value);
@@ -348,7 +346,7 @@ GpuMonitor::Client GpuMonitor::addFdinfo(pid_t pid, std::string_view text)
             active = true; // engine used for the first time
         } else if (now.value > prev->value) {
             active = true;
-            const double busy = static_cast<double>(now.value - prev->value);
+            const auto busy = static_cast<double>(now.value - prev->value);
             if (now.total > prev->total)
                 percent = static_cast<float>(busy / static_cast<double>(now.total - prev->total) * 100.0);
             else if (now.total == 0 && elapsed > 0)
@@ -392,7 +390,7 @@ void GpuMonitor::sampleNvml(bool memory)
         } else {
             // Per-process averages since the previous query.
             auto &buffer = nvml_->processSamples;
-            unsigned int count = static_cast<unsigned int>(buffer.size());
+            auto count = static_cast<unsigned int>(buffer.size());
             int result = nvml_->processUtilization(gpu.handle, buffer.data(), &count, gpu.lastSeen);
             if (result == kNvmlInsufficientSize) {
                 buffer.resize(count + 16);

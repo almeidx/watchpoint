@@ -22,7 +22,13 @@ jobs:
     container: fedora:44
     steps:
       - name: Install tools
-        run: dnf -y install clang-tools-extra
+        run: dnf -y install clang-tools-extra cmake ninja-build gcc-c++ qt6-qtbase-devel
       - uses: actions/checkout@v7
       - name: Check formatting
         run: clang-format --dry-run --Werror src/*.cpp src/*.h helper/main.cpp
+      - name: Configure
+        run: cmake -S . -B build -G Ninja
+      - name: Generate moc sources
+        run: cmake --build build --target watchpoint_autogen
+      - name: Run clang-tidy
+        run: run-clang-tidy -p build -quiet '/(src|helper)/[^/]*$'

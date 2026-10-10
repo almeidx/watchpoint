@@ -41,6 +41,16 @@ cmake --build build
 Disk and GPU usage of processes you don't own is read by `watchpoint-helper`, which the package installs with the
 `cap_sys_ptrace` and `cap_dac_read_search` capabilities. Without them, the Disk column stays empty for those processes.
 
+### Development
+
+Code is formatted with clang-format and checked with clang-tidy.
+
+```sh
+clang-format --dry-run --Werror src/*.cpp src/*.h helper/main.cpp
+cmake --build build --target watchpoint_autogen
+run-clang-tidy -p build -quiet '/(src|helper)/[^/]*$'
+```
+
 ## License
 
 [Apache License 2.0](LICENSE)

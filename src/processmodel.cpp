@@ -106,9 +106,11 @@ void ProcessModel::apply(const Snapshot &snapshot)
             retire(std::move(rows_[i++]));
         std::unique_ptr<ProcessRow> row;
         if (i < rows_.size() && rows_[i]->pid == sample.pid) {
-            row = std::move(rows_[i++]);
-            if (row->startTime != sample.startTime)
-                retire(std::move(row)); // the pid was reused
+            if (rows_[i]->startTime == sample.startTime)
+                row = std::move(rows_[i]);
+            else
+                retire(std::move(rows_[i])); // the pid was reused
+            ++i;
         }
         if (!row) {
             row = std::make_unique<ProcessRow>();

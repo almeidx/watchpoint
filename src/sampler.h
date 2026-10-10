@@ -41,7 +41,7 @@ public:
     void refreshNow();
 
 private:
-    void run(std::stop_token stop);
+    void run(const std::stop_token &stop);
     void publish(std::unique_ptr<Snapshot> snapshot);
     void wake();
 
