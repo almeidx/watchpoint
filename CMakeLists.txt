@@ -42,6 +42,7 @@ qt_add_executable(watchpoint
     src/itemdelegate.cpp src/itemdelegate.h
     src/main.cpp
     src/mainwindow.cpp src/mainwindow.h
+    src/paths.h
     src/processmodel.cpp src/processmodel.h
     src/procfs.cpp src/procfs.h
     src/procparse.h

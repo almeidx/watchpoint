@@ -1,5 +1,6 @@
 #include "apps.h"
 
+#include "paths.h"
 #include "procfs.h"
 
 #include <dirent.h>
@@ -11,7 +12,6 @@
 #include <array>
 #include <cctype>
 #include <charconv>
-#include <climits>
 #include <cstdlib>
 #include <unordered_set>
 #include <utility>
@@ -172,12 +172,6 @@ std::string lowercase(std::string_view s)
     return out;
 }
 
-std::string_view baseName(std::string_view path)
-{
-    const size_t slash = path.rfind('/');
-    return slash == npos ? path : path.substr(slash + 1);
-}
-
 // The arguments of a desktop-entry Exec value: the string escapes (\s \n \t \r \\) and the
 // argument quoting ("...", with \" \` \$ \\ inside) of the Desktop Entry Specification.
 std::vector<std::string> execArguments(std::string_view exec)
@@ -251,12 +245,6 @@ void forEachVdfValue(std::string_view text, std::string_view key, F &&f)
             f(token);
         expectValue = !expectValue && token == key;
     }
-}
-
-std::string realPath(const std::string &path)
-{
-    char resolved[PATH_MAX];
-    return ::realpath(path.c_str(), resolved) ? std::string(resolved) : std::string();
 }
 
 } // namespace
@@ -501,13 +489,13 @@ const AppRegistry::AppIndex &AppRegistry::appIndex()
             }
 
             size_t first = 0;
-            if (!args.empty() && baseName(args.front()) == "env") { // env [NAME=value]... program
+            if (!args.empty() && paths::baseName(args.front()) == "env") { // env [NAME=value]... program
                 for (first = 1; first < args.size() && args[first].find('=') != std::string::npos; ++first) {
                 }
             }
             if (first >= args.size())
                 continue;
-            const std::string_view program = baseName(args[first]);
+            const std::string_view program = paths::baseName(args[first]);
             if (program.empty() || std::find(kIndirectPrograms.begin(), kIndirectPrograms.end(), program) != kIndirectPrograms.end())
                 continue;
             const auto arguments = static_cast<uint32_t>(std::count_if(args.begin() + static_cast<ptrdiff_t>(first) + 1, args.end(),
@@ -612,7 +600,7 @@ std::string AppRegistry::steamGameName(uint32_t appId)
     if (!steamLibraries_) {
         std::vector<std::string> libraries;
         const auto add = [&](const std::string &dir) {
-            std::string path = realPath(dir);
+            std::string path = paths::realPath(dir);
             if (!path.empty() && std::find(libraries.begin(), libraries.end(), path) == libraries.end())
                 libraries.push_back(std::move(path));
         };

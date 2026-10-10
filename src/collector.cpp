@@ -1,5 +1,6 @@
 #include "collector.h"
 
+#include "paths.h"
 #include "procparse.h"
 
 #include <dirent.h>
@@ -591,9 +592,7 @@ uint32_t Collector::appOfExecutable(const Proc &p)
     std::string_view exe(target, n > 0 ? static_cast<size_t>(n) : 0);
     if (exe.ends_with(" (deleted)")) // replaced by an upgrade while running
         exe.remove_suffix(10);
-    if (const size_t slash = exe.rfind('/'); slash != std::string_view::npos)
-        exe.remove_prefix(slash + 1);
-    return apps_.launchedApp(exe, p.name);
+    return apps_.launchedApp(paths::baseName(exe), p.name);
 }
 
 void Collector::sampleDevices(const Options &options, bool gpu, uint64_t now)

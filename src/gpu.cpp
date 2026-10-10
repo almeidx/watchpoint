@@ -1,5 +1,6 @@
 #include "gpu.h"
 
+#include "paths.h"
 #include "procparse.h"
 
 #include <dirent.h>
@@ -10,25 +11,12 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
-#include <climits>
-#include <cstdlib>
 #include <cstring>
 #include <tuple>
 #include <type_traits>
 
 namespace wp {
 namespace {
-
-std::string realPath(const std::string &path)
-{
-    char resolved[PATH_MAX];
-    return ::realpath(path.c_str(), resolved) ? std::string(resolved) : std::string();
-}
-
-std::string baseName(const std::string &path)
-{
-    return path.substr(path.rfind('/') + 1);
-}
 
 bool isNumber(std::string_view s)
 {
@@ -177,15 +165,15 @@ GpuMonitor::GpuMonitor()
         if (!node)
             continue;
         const std::string link = "/sys/class/drm/" + std::string(name) + "/device";
-        const std::string device = realPath(link);
+        const std::string device = paths::realPath(link);
         if (device.empty())
             continue;
-        if (baseName(realPath(link + "/driver")) == "nvidia") {
+        if (paths::baseName(paths::realPath(link + "/driver")) == "nvidia") {
             nvidiaPresent_ = true; // its fdinfo carries no statistics: NVML covers it
             continue;
         }
         drmNodes_.push_back("/dev/dri/" + std::string(name));
-        const std::string pdev = baseName(device);
+        const std::string pdev(paths::baseName(device));
         if (std::none_of(devices_.begin(), devices_.end(), [&](const Device &d) { return d.pdev == pdev; })) {
             Device &d = devices_.emplace_back();
             d.pdev = pdev;
