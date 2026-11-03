@@ -82,8 +82,10 @@ QString signalName(int signal)
 MainWindow::MainWindow()
     : appsModel_(new ProcessModel(ProcessModel::Layout::Grouped, this))
     , processesModel_(new ProcessModel(ProcessModel::Layout::Flat, this))
+    , servicesModel_(new ServiceModel(this))
     , appsView_(new QTreeView(this))
     , processesView_(new QTreeView(this))
+    , servicesView_(new QTreeView(this))
     , tabs_(new QTabWidget(this))
     , search_(new QLineEdit(this))
 {
@@ -91,12 +93,18 @@ MainWindow::MainWindow()
     createToolBar();
     setUpView(appsView_, appsModel_);
     setUpView(processesView_, processesModel_);
+    setUpView(servicesView_, servicesModel_);
+    appsModel_->setPalette(appsView_->palette(), appsView_->font());
+    processesModel_->setPalette(processesView_->palette(), processesView_->font());
     processesView_->setRootIsDecorated(false);
+    servicesView_->setRootIsDecorated(false);
     tabs_->setDocumentMode(true);
     tabs_->addTab(appsView_, tr("Apps"));
     tabs_->addTab(processesView_, tr("Processes"));
+    tabs_->addTab(servicesView_, tr("Services"));
     setCentralWidget(tabs_);
     restoreSettings();
+    servicesModel_->setInterval(std::chrono::milliseconds(speed_->checkedAction()->data().toInt()));
 
     const bool gpuMemory = columnShown(ProcessModel::GpuMemory);
     const Sampler::Settings settings{std::chrono::milliseconds(speed_->checkedAction()->data().toInt()), kernelThreads_->isChecked(),
@@ -104,8 +112,11 @@ MainWindow::MainWindow()
     sampler_ = std::make_unique<Sampler>(settings,
                                          [this] { QMetaObject::invokeMethod(this, &MainWindow::onSnapshot, Qt::QueuedConnection); });
 
-    connect(speed_, &QActionGroup::triggered, this,
-            [this](QAction *action) { sampler_->setInterval(std::chrono::milliseconds(action->data().toInt())); });
+    connect(speed_, &QActionGroup::triggered, this, [this](QAction *action) {
+        const std::chrono::milliseconds interval(action->data().toInt());
+        sampler_->setInterval(interval);
+        servicesModel_->setInterval(interval);
+    });
     connect(kernelThreads_, &QAction::toggled, this, [this](bool on) { sampler_->setKernelThreads(on); });
     connect(groupByType_, &QAction::toggled, this, [this](bool on) {
         appsView_->setRootIsDecorated(!on);
@@ -113,6 +124,10 @@ MainWindow::MainWindow()
     });
     for (ProcessModel *model : {appsModel_, processesModel_})
         connect(search_, &QLineEdit::textChanged, model, &ProcessModel::setFilter);
+    connect(search_, &QLineEdit::textChanged, servicesModel_, &ServiceModel::setFilter);
+    connect(servicesModel_, &ServiceModel::controlFailed, this, [this](const QString &unit, const QString &message) {
+        QMessageBox::warning(this, tr("Service"), tr("Could not control %1:\n%2").arg(unit, message));
+    });
     connect(appsModel_, &ProcessModel::layoutRebuilt, this, &MainWindow::restoreExpansion);
     connect(appsView_, &QTreeView::expanded, this, [this](const QModelIndex &index) {
         if (const uint32_t id = appsModel_->groupId(index); id && !restoringExpansion_)
@@ -149,9 +164,21 @@ void MainWindow::createActions()
     openLocation_ = new QAction(QIcon::fromTheme(u"document-open-folder"_s), tr("Open file location"), this);
     connect(openLocation_, &QAction::triggered, this, &MainWindow::openFileLocation);
 
+    startService_ = new QAction(QIcon::fromTheme(u"media-playback-start"_s), tr("Start"), this);
+    connect(startService_, &QAction::triggered, this, [this] { controlService(ServiceModel::Action::Start); });
+    stopService_ = new QAction(QIcon::fromTheme(u"media-playback-stop"_s), tr("Stop"), this);
+    connect(stopService_, &QAction::triggered, this, [this] { controlService(ServiceModel::Action::Stop); });
+    restartService_ = new QAction(QIcon::fromTheme(u"view-refresh"_s), tr("Restart"), this);
+    connect(restartService_, &QAction::triggered, this, [this] { controlService(ServiceModel::Action::Restart); });
+
     refresh_ = new QAction(QIcon::fromTheme(u"view-refresh"_s), tr("Refresh now"), this);
     refresh_->setShortcut(QKeySequence::Refresh);
-    connect(refresh_, &QAction::triggered, this, [this] { sampler_->refreshNow(); });
+    connect(refresh_, &QAction::triggered, this, [this] {
+        if (onServices())
+            servicesModel_->refresh();
+        else
+            sampler_->refreshNow();
+    });
 
     groupByType_ = new QAction(tr("Group by type"), this);
     groupByType_->setCheckable(true);
@@ -185,7 +212,6 @@ void MainWindow::createToolBar()
     toolbar->setContextMenuPolicy(Qt::PreventContextMenu);
     toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 
-    search_->setPlaceholderText(tr("Search by name, PID or command line"));
     search_->setClearButtonEnabled(true);
     search_->addAction(QIcon::fromTheme(u"search"_s), QLineEdit::LeadingPosition);
     search_->setMinimumWidth(search_->fontMetrics().averageCharWidth() * 42);
@@ -216,7 +242,7 @@ void MainWindow::createToolBar()
     toolbar->addWidget(menuButton);
 }
 
-void MainWindow::setUpView(QTreeView *view, ProcessModel *model)
+void MainWindow::setUpView(QTreeView *view, QAbstractItemModel *model)
 {
     view->setHeader(new HeaderView(view));
     view->setModel(model);
@@ -233,7 +259,6 @@ void MainWindow::setUpView(QTreeView *view, ProcessModel *model)
     header->setSectionsMovable(true);
     header->setStretchLastSection(false);
     header->setContextMenuPolicy(Qt::CustomContextMenu);
-    model->setPalette(view->palette(), view->font());
 
     connect(view->selectionModel(), &QItemSelectionModel::selectionChanged, this, &MainWindow::updateActions);
     connect(view, &QTreeView::customContextMenuRequested, this, &MainWindow::showContextMenu);
@@ -286,6 +311,16 @@ void MainWindow::restoreSettings()
         view->setSortingEnabled(true); // applies the header's sort indicator to the model
     }
 
+    QHeaderView *services = servicesView_->header();
+    if (!layoutsCurrent || !services->restoreState(settings.value("servicesHeader").toByteArray())) {
+        services->resizeSection(ServiceModel::Name, metrics.averageCharWidth() * 32);
+        services->resizeSection(ServiceModel::Pid, width(u"4194304"_s));
+        services->resizeSection(ServiceModel::Status, width(tr("Reloading")));
+        services->setSortIndicator(ServiceModel::Name, Qt::AscendingOrder);
+    }
+    services->setSectionResizeMode(ServiceModel::Description, QHeaderView::Stretch);
+    servicesView_->setSortingEnabled(true);
+
     const bool grouped = settings.value("groupByType", true).toBool();
     groupByType_->setChecked(grouped);
     appsView_->setRootIsDecorated(!grouped);
@@ -306,6 +341,7 @@ void MainWindow::saveSettings() const
     settings.setValue("headerVersion", kHeaderVersion);
     settings.setValue("header", appsView_->header()->saveState());
     settings.setValue("processesHeader", processesView_->header()->saveState());
+    settings.setValue("servicesHeader", servicesView_->header()->saveState());
     settings.setValue("tab", tabs_->currentIndex());
     settings.setValue("groupByType", groupByType_->isChecked());
     settings.setValue("kernelThreads", kernelThreads_->isChecked());
@@ -325,11 +361,14 @@ void MainWindow::onSnapshot()
 
 void MainWindow::onTabChanged()
 {
-    const bool apps = currentView() == appsView_;
+    const QTreeView *view = currentView();
     // Only the shown tab's model keeps its layout (order, filter) up to date.
-    appsModel_->setActive(apps);
-    processesModel_->setActive(!apps);
-    groupByType_->setEnabled(apps);
+    appsModel_->setActive(view == appsView_);
+    processesModel_->setActive(view == processesView_);
+    groupByType_->setEnabled(view == appsView_);
+    search_->setPlaceholderText(view == servicesView_ ? tr("Search by name, PID or description")
+                                                      : tr("Search by name, PID or command line"));
+    updateActivity();
     updateActions();
 }
 
@@ -349,12 +388,18 @@ void MainWindow::restoreExpansion()
 
 QTreeView *MainWindow::currentView() const
 {
-    return tabs_->currentWidget() == processesView_ ? processesView_ : appsView_;
+    return static_cast<QTreeView *>(tabs_->currentWidget());
 }
 
 ProcessModel *MainWindow::currentModel() const
 {
-    return currentView() == processesView_ ? processesModel_ : appsModel_;
+    const QTreeView *view = currentView();
+    return view == appsView_ ? appsModel_ : view == processesView_ ? processesModel_ : nullptr;
+}
+
+bool MainWindow::onServices() const
+{
+    return currentView() == servicesView_;
 }
 
 bool MainWindow::columnShown(int column) const
@@ -364,8 +409,9 @@ bool MainWindow::columnShown(int column) const
 
 std::vector<ProcessModel::Target> MainWindow::selectedTargets() const
 {
+    const ProcessModel *model = currentModel();
     const QModelIndexList rows = currentView()->selectionModel()->selectedRows();
-    return rows.isEmpty() ? std::vector<ProcessModel::Target>() : currentModel()->targets(rows.front());
+    return !model || rows.isEmpty() ? std::vector<ProcessModel::Target>() : model->targets(rows.front());
 }
 
 void MainWindow::updateActions()
@@ -376,6 +422,24 @@ void MainWindow::updateActions()
         action->setEnabled(any);
     const bool stopped = any && std::all_of(targets.begin(), targets.end(), [](const auto &t) { return t.state == 'T'; });
     suspend_->setText(stopped ? tr("Resume") : tr("Suspend"));
+
+    // Service actions only show in the Services tab's context menu.
+    QModelIndex service;
+    if (onServices()) {
+        const QModelIndexList rows = servicesView_->selectionModel()->selectedRows();
+        service = rows.isEmpty() ? QModelIndex() : rows.front();
+    }
+    const bool running = servicesModel_->isRunning(service);
+    startService_->setEnabled(service.isValid() && !running);
+    stopService_->setEnabled(running);
+    restartService_->setEnabled(service.isValid());
+}
+
+void MainWindow::controlService(ServiceModel::Action action)
+{
+    const QModelIndexList rows = servicesView_->selectionModel()->selectedRows();
+    if (!rows.isEmpty())
+        servicesModel_->control(rows.front(), action);
 }
 
 void MainWindow::sendSignal(int signal)
@@ -426,13 +490,18 @@ void MainWindow::showContextMenu(const QPoint &pos)
 {
     QTreeView *view = currentView();
     const QModelIndex index = view->indexAt(pos);
-    if (!index.isValid() || currentModel()->isSection(index))
+    const ProcessModel *model = currentModel();
+    if (!index.isValid() || (model && model->isSection(index)))
         return;
     updateActions();
     QMenu menu(this);
-    menu.addActions({endTask_, kill_, suspend_});
-    menu.addSeparator();
-    menu.addAction(openLocation_);
+    if (model) {
+        menu.addActions({endTask_, kill_, suspend_});
+        menu.addSeparator();
+        menu.addAction(openLocation_);
+    } else {
+        menu.addActions({startService_, stopService_, restartService_});
+    }
     menu.exec(view->viewport()->mapToGlobal(pos));
 }
 
@@ -440,9 +509,10 @@ void MainWindow::populateColumnMenu(QMenu *menu)
 {
     menu->clear();
     QTreeView *view = currentView();
-    const ProcessModel *model = currentModel();
-    for (int column = ProcessModel::Name + 1; column < ProcessModel::ColumnCount; ++column) {
-        if (!model->hasColumn(column))
+    const ProcessModel *processes = currentModel();
+    const QAbstractItemModel *model = view->model();
+    for (int column = 1; column < model->columnCount(); ++column) { // the name column always shows
+        if (processes && !processes->hasColumn(column))
             continue;
         const QString label = model->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString().section(u'\n', -1);
         QAction *action = menu->addAction(label);
@@ -455,7 +525,7 @@ void MainWindow::populateColumnMenu(QMenu *menu)
 void MainWindow::setColumnVisible(QTreeView *view, int column, bool visible)
 {
     view->setColumnHidden(column, !visible);
-    if (column == ProcessModel::Gpu || column == ProcessModel::GpuMemory) {
+    if (view != servicesView_ && (column == ProcessModel::Gpu || column == ProcessModel::GpuMemory)) {
         // GPU figures cost NVML (~20 MiB with libcuda) and fdinfo scans: only while shown, on either
         // tab, since NVML takes a while to load and switching tabs should not reload it.
         const bool gpuMemory = columnShown(ProcessModel::GpuMemory);
@@ -468,7 +538,10 @@ void MainWindow::updateActivity()
     if (!sampler_)
         return;
     const QWindow *window = windowHandle();
-    sampler_->setVisible(isVisible() && !isMinimized() && (!window || window->isExposed()));
+    const bool visible = isVisible() && !isMinimized() && (!window || window->isExposed());
+    // The Services tab shows no process figures: sampling them would be wasted.
+    sampler_->setVisible(visible && !onServices());
+    servicesModel_->setActive(visible && onServices());
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)

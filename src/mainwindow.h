@@ -2,6 +2,7 @@
 
 #include "processmodel.h"
 #include "sampler.h"
+#include "servicemodel.h"
 
 #include <QMainWindow>
 #include <QSet>
@@ -34,7 +35,7 @@ protected:
 private:
     void createActions();
     void createToolBar();
-    void setUpView(QTreeView *view, ProcessModel *model);
+    void setUpView(QTreeView *view, QAbstractItemModel *model);
     void restoreSettings();
     void saveSettings() const;
 
@@ -45,26 +46,33 @@ private:
     void updateActivity();
 
     QTreeView *currentView() const;
-    ProcessModel *currentModel() const;
+    ProcessModel *currentModel() const; // null on the Services tab
+    bool onServices() const;
     bool columnShown(int column) const; // on either tab
     std::vector<ProcessModel::Target> selectedTargets() const;
     void sendSignal(int signal);
     void toggleSuspend();
     void openFileLocation();
+    void controlService(ServiceModel::Action action);
     void showContextMenu(const QPoint &pos);
     void populateColumnMenu(QMenu *menu);
     void setColumnVisible(QTreeView *view, int column, bool visible);
 
     ProcessModel *appsModel_;      // grouped
     ProcessModel *processesModel_; // flat
+    ServiceModel *servicesModel_;
     QTreeView *appsView_;
     QTreeView *processesView_;
+    QTreeView *servicesView_;
     QTabWidget *tabs_;
     QLineEdit *search_;
     QAction *endTask_ = nullptr;
     QAction *kill_ = nullptr;
     QAction *suspend_ = nullptr;
     QAction *openLocation_ = nullptr;
+    QAction *startService_ = nullptr;
+    QAction *stopService_ = nullptr;
+    QAction *restartService_ = nullptr;
     QAction *refresh_ = nullptr;
     QAction *groupByType_ = nullptr;
     QAction *kernelThreads_ = nullptr;

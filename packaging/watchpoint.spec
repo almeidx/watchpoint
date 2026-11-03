@@ -10,10 +10,11 @@ Source:         %{url}/archive/v%{version_no_tilde}/%{name}-%{version_no_tilde}.
 BuildRequires:  cmake
 BuildRequires:  gcc-c++
 BuildRequires:  cmake(Qt6Widgets)
+BuildRequires:  cmake(Qt6DBus)
 BuildRequires:  desktop-file-utils
 # Owns the hicolor directories the icons install into.
 Requires:       hicolor-icon-theme
-# pkexec, to end processes owned by other users
+# pkexec, to end processes owned by other users; authentication to start and stop services
 Recommends:     polkit
 
 %description

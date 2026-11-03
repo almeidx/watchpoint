@@ -9,7 +9,7 @@ license=('Apache-2.0')
 depends=('qt6-base' 'libcap' 'hicolor-icon-theme')
 makedepends=('cmake' 'ninja')
 optdepends=('nvidia-utils: per-process NVIDIA GPU usage'
-            'polkit: end processes owned by other users')
+            'polkit: end processes owned by other users, start and stop services')
 install=watchpoint.install
 
 build() {

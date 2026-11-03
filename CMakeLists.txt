@@ -18,7 +18,7 @@ include(GNUInstallDirs)
 include(CheckIPOSupported)
 check_ipo_supported(RESULT WATCHPOINT_IPO LANGUAGES CXX)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets DBus)
 find_package(Threads REQUIRED)
 qt_standard_project_setup()
 
@@ -47,9 +47,10 @@ qt_add_executable(watchpoint
     src/procfs.cpp src/procfs.h
     src/procparse.h
     src/sampler.cpp src/sampler.h
+    src/servicemodel.cpp src/servicemodel.h
     src/snapshot.h
 )
-target_link_libraries(watchpoint PRIVATE Qt6::Widgets Threads::Threads ${CMAKE_DL_LIBS})
+target_link_libraries(watchpoint PRIVATE Qt6::Widgets Qt6::DBus Threads::Threads ${CMAKE_DL_LIBS})
 target_link_options(watchpoint PRIVATE -Wl,--as-needed)
 target_compile_definitions(watchpoint PRIVATE
     WATCHPOINT_VERSION="${WATCHPOINT_VERSION}"
