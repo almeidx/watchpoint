@@ -1,54 +1,39 @@
 # Watchpoint
 
-A native task manager for Linux, modelled on the Windows Task Manager, focused on performance.
+Fast, native task manager for Linux, modelled on the Windows Task Manager.
+
+## Features
+
+- **Apps** tab: processes grouped by app, split into apps, background and system processes.
+- **Processes** tab: every process with PID, status, user and command line.
+- **CPU, memory, disk and GPU usage** per app and process, with totals in the column headers.
+- **End task, kill, suspend and resume**, with an admin prompt for processes you don't own.
+- **Search** by name, PID or command line.
+- **Open file location** of a process.
+- Adjustable update speed, selectable columns and optional kernel threads.
 
 ## Install
 
-[Releases](https://github.com/almeidx/watchpoint/releases) have x86_64 packages for Arch Linux and Fedora:
+[Releases](https://github.com/almeidx/watchpoint/releases) have packages for Arch Linux and Fedora:
 
 ```sh
 sudo pacman -U watchpoint-*-x86_64.pkg.tar.zst # Arch
 sudo dnf install ./watchpoint-*.x86_64.rpm     # Fedora
 ```
 
-### From source: Arch
-
-```sh
-cd packaging && makepkg -sif
-```
-
-### From source: Fedora
-
-```sh
-sudo dnf install rpm-build
-sudo dnf builddep packaging/watchpoint.spec
-rpmbuild -bb --build-in-place --define "_topdir $PWD/rpmbuild" packaging/watchpoint.spec
-sudo dnf install ./rpmbuild/RPMS/*/watchpoint-[0-9]*.rpm
-```
-
-If already installed previously, first delete `rpmbuild` and use `dnf reinstall` instead.
-
-## Build
+## Build from source
 
 Requires Qt 6, CMake, Ninja and a C++23 compiler.
 
 ```sh
-cmake -S . -B build -G Ninja
-cmake --build build
-./build/watchpoint
-```
+# Arch
+cd packaging && makepkg -sif
 
-Disk and GPU usage of processes you don't own is read by `watchpoint-helper`, which the package installs with the
-`cap_sys_ptrace` and `cap_dac_read_search` capabilities. Without them, the Disk column stays empty for those processes.
-
-### Development
-
-Code is formatted with clang-format and checked with clang-tidy.
-
-```sh
-clang-format --dry-run --Werror src/*.cpp src/*.h helper/main.cpp
-cmake --build build --target watchpoint_autogen
-run-clang-tidy -p build -quiet '/(src|helper)/[^/]*$'
+# Fedora
+sudo dnf install rpm-build
+sudo dnf builddep packaging/watchpoint.spec
+rpmbuild -bb --build-in-place --define "_topdir $PWD/rpmbuild" packaging/watchpoint.spec
+sudo dnf install ./rpmbuild/RPMS/*/watchpoint-[0-9]*.rpm
 ```
 
 ## License
