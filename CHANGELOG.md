@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.1-alpha.2] - 2026-11-04
+
+- feat: add Services tab to control systemd services
+- chore: improve README
+- fix(release): handle any changelog header length
+- feat(release): add preminor and premajor bumps
+- fix(release): refuse prerelease bumps that would downgrade
+- fix(release): include prerelease changes in stable release notes
+
 ## [0.1.1-alpha.1] - 2026-10-10
 
 - fix: group apps launched by program name with their desktop entry
