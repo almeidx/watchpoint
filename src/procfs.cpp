@@ -1,13 +1,9 @@
 #include "procfs.h"
 
-#include "procparse.h"
-
 #include <fcntl.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
-#include <charconv>
 
 namespace wp::procfs {
 
@@ -21,6 +17,12 @@ void Fd::reset(int fd) noexcept
 int openAt(int dirfd, const char *path)
 {
     const int fd = ::openat(dirfd, path, O_RDONLY | O_CLOEXEC | O_NOCTTY);
+    return fd >= 0 ? fd : -errno;
+}
+
+int openDir(int dirfd, const char *path)
+{
+    const int fd = ::openat(dirfd, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     return fd >= 0 ? fd : -errno;
 }
 
@@ -48,11 +50,16 @@ ssize_t readFile(int dirfd, const char *path, char *buf, size_t cap)
     return n >= 0 ? n : -error;
 }
 
-const char *pidPath(char (&buf)[48], pid_t pid, std::string_view leaf)
+const char *pidPath(char (&buf)[48], pid_t pid, std::string_view leaf, int32_t fd)
 {
+    char *const last = buf + sizeof buf - 1;
     char *p = std::to_chars(buf, buf + 16, pid).ptr;
     *p++ = '/';
-    p = std::copy_n(leaf.data(), std::min(leaf.size(), sizeof buf - 18), p);
+    p = std::copy_n(leaf.data(), std::min<size_t>(leaf.size(), static_cast<size_t>(last - 12 - p)), p);
+    if (fd >= 0) {
+        *p++ = '/';
+        p = std::to_chars(p, last, fd).ptr;
+    }
     *p = '\0';
     return buf;
 }
@@ -72,7 +79,7 @@ bool parseStat(std::string_view text, Stat &out)
     // utime stime cutime cstime priority nice num_threads itrealvalue starttime vsize rss.
     int64_t f[21];
     for (int64_t &v : f) {
-        if (!parse::number(s, v))
+        if (!number(s, v))
             return false;
     }
     out.ppid = static_cast<pid_t>(f[0]);
@@ -84,16 +91,23 @@ bool parseStat(std::string_view text, Stat &out)
     return true;
 }
 
+bool readStat(int procDir, pid_t pid, char *buf, size_t cap, Stat &out)
+{
+    char path[48];
+    const ssize_t n = readFile(procDir, pidPath(path, pid, "stat"), buf, cap);
+    return n > 0 && parseStat(std::string_view(buf, static_cast<size_t>(n)), out);
+}
+
 bool parseStatm(std::string_view text, uint64_t &residentPages, uint64_t &sharedPages)
 {
     uint64_t size;
-    return parse::number(text, size) && parse::number(text, residentPages) && parse::number(text, sharedPages);
+    return number(text, size) && number(text, residentPages) && number(text, sharedPages);
 }
 
 std::string_view cgroupPath(std::string_view text)
 {
     while (!text.empty()) {
-        const std::string_view line = parse::nextLine(text);
+        const std::string_view line = nextLine(text);
         if (line.starts_with("0::"))
             return std::string_view(line.data() + 3, line.size() - 3);
     }
@@ -103,13 +117,36 @@ std::string_view cgroupPath(std::string_view text)
 bool parseStatusUid(std::string_view text, uid_t &uid)
 {
     while (!text.empty()) {
-        std::string_view line = parse::nextLine(text);
+        std::string_view line = nextLine(text);
         if (line.starts_with("Uid:")) {
             line.remove_prefix(4);
-            return parse::number(line, uid);
+            return number(line, uid);
         }
     }
     return false;
+}
+
+bool parseIoBytes(std::string_view text, uint64_t &bytes)
+{
+    uint64_t read = 0, written = 0;
+    int found = 0;
+    forEachField(text, [&](std::string_view key, std::string_view value) {
+        uint64_t *dst = key == "read_bytes" ? &read : key == "write_bytes" ? &written : nullptr;
+        if (dst && number(value, *dst))
+            ++found;
+    });
+    bytes = read + written;
+    return found == 2;
+}
+
+std::string_view exePath(int procDir, pid_t pid, char (&buf)[PATH_MAX])
+{
+    char path[48];
+    const ssize_t n = ::readlinkat(procDir, pidPath(path, pid, "exe"), buf, sizeof buf);
+    std::string_view exe(buf, n > 0 ? static_cast<size_t>(n) : 0);
+    if (exe.ends_with(" (deleted)"))
+        exe.remove_suffix(10);
+    return exe;
 }
 
 } // namespace wp::procfs

@@ -1,6 +1,7 @@
 #pragma once
 
-// Data handed from the sampler thread to the UI, one Snapshot per refresh.
+// Data exchanged between the UI and the sampler thread: the options the UI asks for, and one
+// Snapshot per refresh back.
 
 #include <sys/types.h>
 
@@ -9,6 +10,12 @@
 #include <vector>
 
 namespace wp {
+
+struct SampleOptions {
+    bool kernelThreads = false;
+    bool gpu = true;        // per-process GPU usage (NVML is loaded only while set)
+    bool gpuMemory = false; // per-process GPU memory (extra NVML queries)
+};
 
 enum class Section : uint8_t { Apps, Background, System };
 inline constexpr int kSectionCount = 3;

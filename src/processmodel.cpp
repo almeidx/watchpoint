@@ -1,5 +1,7 @@
 #include "processmodel.h"
 
+#include "headerroles.h"
+
 #include <QFileInfo>
 #include <QLocale>
 #include <QPalette>
@@ -15,16 +17,6 @@ using namespace Qt::StringLiterals;
 constexpr double kKiB = 1024.0;
 constexpr double kMiB = kKiB * 1024.0;
 constexpr double kGiB = kMiB * 1024.0;
-
-bool numeric(int column)
-{
-    return column == ProcessModel::Pid || (column >= ProcessModel::Cpu && column <= ProcessModel::GpuMemory);
-}
-
-bool metric(int column)
-{
-    return column >= ProcessModel::Cpu && column <= ProcessModel::GpuMemory;
-}
 
 QString percent(double value)
 {
@@ -63,6 +55,108 @@ QString headerWithTotal(float total, const QString &label)
     return u"%1%\n%2"_s.arg(std::lround(total)).arg(label);
 }
 
+bool stopped(char state)
+{
+    return state == 'T';
+}
+
+// Suspended and zombie processes are dimmed and sort apart; the optional Status column spells it out.
+bool inactive(char state)
+{
+    return stopped(state) || state == 'Z';
+}
+
+struct ColumnInfo {
+    struct Defaults {
+        bool hidden = false;
+        bool sorted = false; // the column sorted by default, in its initial order
+    };
+
+    const char *title;
+    const char *toolTip = nullptr;
+    bool numeric = false;           // right-aligned
+    bool metric = false;            // a usage figure: sorted busiest first
+    float Totals::*total = nullptr; // shown above the title; negative: not measured
+    bool needsHelper = false;       // not readable for every process without watchpoint-helper
+    bool processOnly = false;       // describes single processes: not in the grouped layout
+    int widthChars = 0;
+    QString (*widthSample)() = nullptr;
+    Defaults grouped = {};
+    Defaults flat = {};
+};
+
+// Like Windows' Task Manager: the Apps tab by CPU, the Processes tab (its Details tab) by name.
+// Changing a column or a default (width, hidden, sort): bump kHeaderVersion in mainwindow.cpp, or
+// saved layouts keep the old ones.
+constexpr ColumnInfo kColumns[] = {
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "Name"), .flat = {.sorted = true}},
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "PID"),
+     .numeric = true,
+     .widthSample = [] { return u"4194304"_s; }, // the kernel's PID_MAX_LIMIT
+     .grouped = {.hidden = true}},
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "Status"),
+     .widthSample = [] { return ProcessModel::tr("Suspended"); },
+     .grouped = {.hidden = true}},
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "User name"),
+     .toolTip = QT_TRANSLATE_NOOP("wp::ProcessModel", "Owner of the process (its real user ID)"),
+     .processOnly = true,
+     .widthChars = 14},
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "CPU"),
+     .toolTip = QT_TRANSLATE_NOOP("wp::ProcessModel", "Share of total processor time"),
+     .numeric = true,
+     .metric = true,
+     .total = &Totals::cpu,
+     .widthSample = [] { return percent(100.0); },
+     .grouped = {.sorted = true}},
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "Memory"),
+     .toolTip = QT_TRANSLATE_NOOP("wp::ProcessModel", "Private resident memory (header: memory in use)"),
+     .numeric = true,
+     .metric = true,
+     .total = &Totals::memory,
+     .widthSample = [] { return bytes(999.9 * kMiB); }},
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "Disk"),
+     .toolTip = QT_TRANSLATE_NOOP("wp::ProcessModel", "Disk throughput (header: busiest disk's active time)"),
+     .numeric = true,
+     .metric = true,
+     .total = &Totals::disk,
+     .needsHelper = true,
+     .widthSample = [] { return rate(999.9 * kKiB); }},
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "GPU"),
+     .toolTip = QT_TRANSLATE_NOOP("wp::ProcessModel", "Busiest GPU engine"),
+     .numeric = true,
+     .metric = true,
+     .total = &Totals::gpu,
+     .widthSample = [] { return percent(100.0); }},
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "GPU memory"),
+     .toolTip = QT_TRANSLATE_NOOP("wp::ProcessModel", "Dedicated GPU memory"),
+     .numeric = true,
+     .metric = true,
+     .widthSample = [] { return bytes(999.9 * kMiB); },
+     .grouped = {.hidden = true},
+     .flat = {.hidden = true}},
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "Description"),
+     .toolTip = QT_TRANSLATE_NOOP("wp::ProcessModel", "App or service the process belongs to"),
+     .processOnly = true,
+     .widthChars = 30},
+    {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "Command line"),
+     .widthChars = 60,
+     .grouped = {.hidden = true},
+     .flat = {.hidden = true}},
+};
+static_assert(std::size(kColumns) == ProcessModel::ColumnCount);
+
+// The sections whose header shows a total, which every snapshot changes.
+constexpr std::pair<int, int> kTotalColumns = [] {
+    int first = -1, last = -1;
+    for (int i = 0; i < static_cast<int>(std::size(kColumns)); ++i) {
+        if (kColumns[i].total) {
+            first = first < 0 ? i : first;
+            last = i;
+        }
+    }
+    return std::pair(first, last);
+}();
+
 } // namespace
 
 ProcessModel::ProcessModel(Layout layout, QObject *parent)
@@ -98,7 +192,6 @@ void ProcessModel::apply(const Snapshot &snapshot)
     for (const UserInfo &user : snapshot.users)
         users_[user.uid] = QString::fromStdString(user.name);
 
-    // Both sides are sorted by pid: merge snapshot samples into the persistent rows.
     mergedRows_.clear();
     size_t i = 0;
     for (const ProcessSample &sample : snapshot.processes) {
@@ -139,7 +232,7 @@ void ProcessModel::apply(const Snapshot &snapshot)
     helperActive_ = snapshot.helperActive;
     rebuild();
     if (active_)
-        Q_EMIT headerDataChanged(Qt::Horizontal, Cpu, Gpu);
+        Q_EMIT headerDataChanged(Qt::Horizontal, kTotalColumns.first, kTotalColumns.second);
 }
 
 void ProcessModel::setActive(bool active)
@@ -156,7 +249,7 @@ void ProcessModel::setActive(bool active)
         return;
     }
     rebuild();
-    Q_EMIT headerDataChanged(Qt::Horizontal, Cpu, Gpu);
+    Q_EMIT headerDataChanged(Qt::Horizontal, kTotalColumns.first, kTotalColumns.second);
 }
 
 void ProcessModel::setGroupByType(bool on)
@@ -169,13 +262,10 @@ void ProcessModel::setGroupByType(bool on)
 
 void ProcessModel::setFilter(const QString &text)
 {
-    const QString filter = text.trimmed();
-    if (filter == filter_)
+    Search search = Search::parse(text);
+    if (search == search_)
         return;
-    filter_ = filter;
-    bool ok = false;
-    const int pid = filter_.toInt(&ok);
-    filterPid_ = ok ? std::optional<pid_t>(pid) : std::nullopt;
+    search_ = std::move(search);
     rebuild();
 }
 
@@ -200,7 +290,7 @@ void ProcessModel::setPalette(const QPalette &palette, const QFont &font)
 
 bool ProcessModel::hasColumn(int column) const
 {
-    return layout_ == Layout::Flat || (column != User && column != Description);
+    return layout_ == Layout::Flat || !kColumns[column].processOnly;
 }
 
 std::vector<ProcessModel::Target> ProcessModel::targets(const QModelIndex &index) const
@@ -211,10 +301,10 @@ std::vector<ProcessModel::Target> ProcessModel::targets(const QModelIndex &index
     const auto *node = static_cast<const Node *>(index.internalPointer());
     if (node->kind == Kind::Process) {
         const auto *row = static_cast<const ProcessRow *>(node);
-        out.push_back({row->pid, row->startTime, row->state});
+        out.push_back({row->pid, row->startTime, stopped(row->state)});
     } else if (node->kind == Kind::Group) {
         for (const ProcessRow *row : static_cast<const GroupRow *>(node)->members)
-            out.push_back({row->pid, row->startTime, row->state});
+            out.push_back({row->pid, row->startTime, stopped(row->state)});
     }
     return out;
 }
@@ -268,7 +358,7 @@ void ProcessModel::rebuild()
 
     if (layout_ == Layout::Flat) {
         for (const auto &row : rows_) {
-            if (filter_.isEmpty() || matches(*row))
+            if (search_.empty() || matches(*row))
                 root_.nextChildren.push_back(row.get());
         }
         sortChildren(root_.nextChildren);
@@ -355,12 +445,12 @@ void ProcessModel::layOutGroups()
         GroupRow *group = row->group < groups_.size() ? groups_[row->group].get() : nullptr;
         if (group && group->members.empty())
             liveGroups_.push_back(group);
-        (group ? group->members : loose_).push_back(row.get()); // stays in pid order
+        (group ? group->members : loose_).push_back(row.get());
     }
     // In id order, as nextShownGroups_ then is: an unchanged layout compares equal to the last.
     std::ranges::sort(liveGroups_, {}, &GroupRow::id);
 
-    const bool filtering = !filter_.isEmpty();
+    const bool filtering = !search_.empty();
     const auto parentFor = [this](Section section) -> Node & {
         return groupByType_ ? static_cast<Node &>(sections_[static_cast<size_t>(section)]) : root_;
     };
@@ -376,7 +466,7 @@ void ProcessModel::layOutGroups()
                 sum.disk += member->metrics.disk;
                 sum.diskKnown = true;
             }
-            allStopped = allStopped && member->state == 'T';
+            allStopped = allStopped && stopped(member->state);
         }
         sum.gpu = std::min(sum.gpu, 100.0f);
         group->metrics = sum;
@@ -386,7 +476,7 @@ void ProcessModel::layOutGroups()
                     : group->groupKind == GroupKind::Kernel ? tr("Kernel threads")
                                                             : group->members.front()->name;
 
-        const bool groupMatches = !filtering || matches(group->name);
+        const bool groupMatches = !filtering || search_.matches(group->name);
         // Applications always form a group; services only when they run several processes.
         if (group->groupKind == GroupKind::Service && group->members.size() == 1) {
             ProcessRow *row = group->members.front();
@@ -460,7 +550,7 @@ int ProcessModel::compare(const Entry *a, const Entry *b) const
     case Pid:
         return order(a->pid, b->pid);
     case Status:
-        return order(a->state == 'T' || a->state == 'Z', b->state == 'T' || b->state == 'Z');
+        return order(inactive(a->state), inactive(b->state));
     case Cpu:
         return order(m.cpu, n.cpu);
     case Memory:
@@ -474,7 +564,6 @@ int ProcessModel::compare(const Entry *a, const Entry *b) const
     case User:
     case Description:
     case CommandLine: {
-        // Process rows only: groups have none of these.
         static const QString none;
         const auto text = [this](const Entry *entry) -> const QString & {
             if (entry->kind != Kind::Process)
@@ -489,18 +578,13 @@ int ProcessModel::compare(const Entry *a, const Entry *b) const
     }
 }
 
-bool ProcessModel::matches(const QString &text) const
-{
-    return text.contains(filter_, Qt::CaseInsensitive);
-}
-
 bool ProcessModel::matches(const ProcessRow &row) const
 {
-    if ((filterPid_ && *filterPid_ == row.pid) || matches(row.name) || matches(row.commandLine))
+    if (search_.matchesPid(row.pid) || search_.matches(row.name) || search_.matches(row.commandLine))
         return true;
     // The flat layout has no group rows, whose names match in the grouped one: it matches their
     // stand-in, the description, and the user.
-    return layout_ == Layout::Flat && (matches(description(row)) || matches(userName(row.uid)));
+    return layout_ == Layout::Flat && (search_.matches(description(row)) || search_.matches(userName(row.uid)));
 }
 
 QModelIndex ProcessModel::indexOf(const Node *node, int column) const
@@ -601,7 +685,7 @@ QVariant ProcessModel::display(const Entry &entry, int column) const
     case Pid:
         return process ? QVariant(entry.pid) : QVariant();
     case Status:
-        if (entry.state == 'T')
+        if (stopped(entry.state))
             return tr("Suspended");
         if (entry.state == 'Z')
             return tr("Zombie");
@@ -698,10 +782,9 @@ QVariant ProcessModel::data(const QModelIndex &index, int role) const
             return *brush;
         return {};
     case Qt::ForegroundRole:
-        // Suspended and zombie processes are dimmed; the optional Status column spells it out.
-        return entry.state == 'T' || entry.state == 'Z' ? QVariant(dimmed_) : QVariant();
+        return inactive(entry.state) ? QVariant(dimmed_) : QVariant();
     case Qt::TextAlignmentRole:
-        return numeric(column) ? QVariant(Qt::AlignRight | Qt::AlignVCenter) : QVariant();
+        return kColumns[column].numeric ? QVariant(Qt::AlignRight | Qt::AlignVCenter) : QVariant();
     case Qt::ToolTipRole: {
         if (column == Disk && !entry.metrics.diskKnown)
             return tr("Not readable without watchpoint-helper");
@@ -714,7 +797,7 @@ QVariant ProcessModel::data(const QModelIndex &index, int role) const
         } else if (entry.state == 0) {
             return {};
         }
-        if (entry.state == 'T')
+        if (stopped(entry.state))
             text += u'\n' + tr("Suspended");
         else if (entry.state == 'Z')
             text += u'\n' + tr("Zombie: exited, not yet collected by its parent");
@@ -726,60 +809,38 @@ QVariant ProcessModel::data(const QModelIndex &index, int role) const
 
 QVariant ProcessModel::headerData(int section, Qt::Orientation orientation, int role) const
 {
-    if (orientation != Qt::Horizontal)
+    if (orientation != Qt::Horizontal || section < 0 || section >= ColumnCount)
         return {};
+    const ColumnInfo &column = kColumns[section];
+    const ColumnInfo::Defaults &defaults = layout_ == Layout::Flat ? column.flat : column.grouped;
+    const Qt::SortOrder initialOrder = column.metric ? Qt::DescendingOrder : Qt::AscendingOrder;
     switch (role) {
     case Qt::DisplayRole:
-        switch (section) {
-        case Name:
-            return tr("Name");
-        case Pid:
-            return tr("PID");
-        case Status:
-            return tr("Status");
-        case User:
-            return tr("User name");
-        case Cpu:
-            return headerWithTotal(totals_.cpu, tr("CPU"));
-        case Memory:
-            return headerWithTotal(totals_.memory, tr("Memory"));
-        case Disk:
-            return headerWithTotal(totals_.disk, tr("Disk"));
-        case Gpu:
-            return totals_.gpu < 0 ? tr("GPU") : headerWithTotal(totals_.gpu, tr("GPU"));
-        case GpuMemory:
-            return tr("GPU memory");
-        case Description:
-            return tr("Description");
-        case CommandLine:
-            return tr("Command line");
-        }
-        return {};
+        if (column.total && totals_.*column.total >= 0)
+            return headerWithTotal(totals_.*column.total, tr(column.title));
+        return tr(column.title);
+    case TitleRole:
+        return tr(column.title);
     case Qt::TextAlignmentRole:
-        return QVariant((numeric(section) ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignBottom);
+        return QVariant((column.numeric ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignBottom);
     case Qt::InitialSortOrderRole:
-        return metric(section) ? Qt::DescendingOrder : Qt::AscendingOrder;
+        return initialOrder;
     case Qt::ToolTipRole:
-        switch (section) {
-        case User:
-            return tr("Owner of the process (its real user ID)");
-        case Cpu:
-            return tr("Share of total processor time");
-        case Memory:
-            return tr("Private resident memory (header: memory in use)");
-        case Disk:
-            return helperActive_ ? tr("Disk throughput (header: busiest disk's active time)")
-                                 : tr("Disk throughput (header: busiest disk's active time)\n"
-                                      "Processes of other users, and some of your own such as kwin_wayland, "
-                                      "need watchpoint-helper installed with its capabilities.");
-        case Gpu:
-            return tr("Busiest GPU engine");
-        case GpuMemory:
-            return tr("Dedicated GPU memory");
-        case Description:
-            return tr("App or service the process belongs to");
-        }
-        return {};
+        if (!column.toolTip)
+            return {};
+        if (column.needsHelper && !helperActive_)
+            return QString(tr(column.toolTip) + u'\n'
+                           + tr("Processes of other users, and some of your own such as kwin_wayland, "
+                                "need watchpoint-helper installed with its capabilities."));
+        return tr(column.toolTip);
+    case DefaultWidthRole:
+        if (column.widthSample)
+            return column.widthSample();
+        return column.widthChars ? QVariant(column.widthChars) : QVariant();
+    case DefaultHiddenRole:
+        return defaults.hidden;
+    case DefaultSortRole:
+        return defaults.sorted ? QVariant(initialOrder) : QVariant();
     }
     return {};
 }

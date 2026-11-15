@@ -1,5 +1,7 @@
 #include "servicemodel.h"
 
+#include "headerroles.h"
+
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -40,11 +42,31 @@ bool alive(pid_t pid)
     return ::kill(pid, 0) == 0 || errno == EPERM;
 }
 
+struct ColumnInfo {
+    const char *title;
+    const char *toolTip = nullptr;
+    bool numeric = false; // right-aligned
+    int widthChars = 0;
+    QString (*widthSample)() = nullptr;
+    bool sortedByDefault = false;
+};
+
+// Changing a default (width, sort): bump kHeaderVersion in mainwindow.cpp, or saved layouts keep the old one.
+constexpr ColumnInfo kColumns[] = {
+    {.title = QT_TRANSLATE_NOOP("wp::ServiceModel", "Name"), .widthChars = 32, .sortedByDefault = true},
+    {.title = QT_TRANSLATE_NOOP("wp::ServiceModel", "PID"),
+     .toolTip = QT_TRANSLATE_NOOP("wp::ServiceModel", "Main process of the service"),
+     .numeric = true,
+     .widthSample = [] { return u"4194304"_s; }}, // the kernel's PID_MAX_LIMIT
+    {.title = QT_TRANSLATE_NOOP("wp::ServiceModel", "Description")},
+    {.title = QT_TRANSLATE_NOOP("wp::ServiceModel", "Status"), .widthSample = [] { return ServiceModel::tr("Reloading"); }},
+};
+static_assert(std::size(kColumns) == ServiceModel::ColumnCount);
+
 } // namespace
 
 ServiceModel::ServiceModel(QObject *parent) : QAbstractTableModel(parent)
 {
-    timer_.setInterval(1000);
     connect(&timer_, &QTimer::timeout, this, &ServiceModel::refresh);
 }
 
@@ -103,7 +125,7 @@ void ServiceModel::onUnits(const QDBusMessage &reply)
         {u"failed", State::Failed},         {u"inactive", State::Inactive},
     };
     // Only the name order survives a changed state or description, unfiltered.
-    const bool ordered = sortColumn_ != Name || !filter_.isEmpty();
+    const bool ordered = sortColumn_ != Name || !search_.empty();
     bool relayout = false;
     std::vector<std::unique_ptr<Row>> added;
     QString unit, description, load, activeState, subState, following, jobType;
@@ -181,7 +203,7 @@ void ServiceModel::onUnits(const QDBusMessage &reply)
 
 void ServiceModel::fetchPid(Row &row)
 {
-    row.pidKnown = true; // until the unit changes state again
+    row.pidKnown = true;
     ++pendingPids_;
     QDBusMessage message = QDBusMessage::createMethodCall(kService, row.path, u"org.freedesktop.DBus.Properties"_s, u"Get"_s);
     message << u"org.freedesktop.systemd1.Service"_s << u"MainPID"_s;
@@ -198,7 +220,7 @@ void ServiceModel::fetchPid(Row &row)
             }
         }
         // The PID column orders and filters rows: lay them out again once every PID is in.
-        if (pendingPids_ == 0 && (sortColumn_ == Pid || filterPid_ >= 0))
+        if (pendingPids_ == 0 && (sortColumn_ == Pid || search_.pid > 0))
             rebuild();
     });
 }
@@ -230,20 +252,16 @@ void ServiceModel::control(const QModelIndex &index, Action action)
 
 void ServiceModel::setFilter(const QString &text)
 {
-    const QString filter = text.trimmed();
-    if (filter == filter_)
+    Search search = Search::parse(text);
+    if (search == search_)
         return;
-    filter_ = filter;
-    bool ok = false;
-    const int pid = filter_.toInt(&ok);
-    filterPid_ = ok && pid > 0 ? pid : -1;
+    search_ = std::move(search);
     rebuild();
 }
 
 bool ServiceModel::matches(const Row &row) const
 {
-    return filter_.isEmpty() || (filterPid_ > 0 && row.pid == filterPid_) || row.name.contains(filter_, Qt::CaseInsensitive)
-        || row.description.contains(filter_, Qt::CaseInsensitive);
+    return search_.empty() || search_.matchesPid(row.pid) || search_.matches(row.name) || search_.matches(row.description);
 }
 
 int ServiceModel::compare(const Row &a, const Row &b) const
@@ -277,8 +295,8 @@ void ServiceModel::rebuild()
         return a->name.compare(b->name, Qt::CaseInsensitive) < 0;
     });
 
-    if (next == shown_)
-        return; // dead_ is empty: any row it held was shown
+    if (next == shown_) // dead_ is empty: any row it held was shown
+        return;
 
     Q_EMIT layoutAboutToBeChanged({}, QAbstractItemModel::NoLayoutChangeHint);
     const QModelIndexList before = persistentIndexList();
@@ -363,7 +381,7 @@ QVariant ServiceModel::data(const QModelIndex &index, int role) const
         }
         return {};
     case Qt::TextAlignmentRole:
-        return index.column() == Pid ? QVariant(Qt::AlignRight | Qt::AlignVCenter) : QVariant();
+        return kColumns[index.column()].numeric ? QVariant(Qt::AlignRight | Qt::AlignVCenter) : QVariant();
     case Qt::ToolTipRole:
         if (index.column() == Status)
             return u"%1 (%2)"_s.arg(row.activeState, row.subState);
@@ -376,25 +394,23 @@ QVariant ServiceModel::data(const QModelIndex &index, int role) const
 
 QVariant ServiceModel::headerData(int section, Qt::Orientation orientation, int role) const
 {
-    if (orientation != Qt::Horizontal)
+    if (orientation != Qt::Horizontal || section < 0 || section >= ColumnCount)
         return {};
+    const ColumnInfo &column = kColumns[section];
     switch (role) {
     case Qt::DisplayRole:
-        switch (section) {
-        case Name:
-            return tr("Name");
-        case Pid:
-            return tr("PID");
-        case Description:
-            return tr("Description");
-        case Status:
-            return tr("Status");
-        }
-        return {};
+    case TitleRole:
+        return tr(column.title);
     case Qt::TextAlignmentRole:
-        return QVariant((section == Pid ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignBottom);
+        return QVariant((column.numeric ? Qt::AlignRight : Qt::AlignLeft) | Qt::AlignBottom);
     case Qt::ToolTipRole:
-        return section == Pid ? tr("Main process of the service") : QVariant();
+        return column.toolTip ? QVariant(tr(column.toolTip)) : QVariant();
+    case DefaultWidthRole:
+        if (column.widthSample)
+            return column.widthSample();
+        return column.widthChars ? QVariant(column.widthChars) : QVariant();
+    case DefaultSortRole:
+        return column.sortedByDefault ? QVariant(Qt::AscendingOrder) : QVariant();
     }
     return {};
 }

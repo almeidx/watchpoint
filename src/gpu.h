@@ -29,7 +29,6 @@ public:
     // (it initialises libcuda), so it is only kept while GPU figures are wanted.
     void setNvmlEnabled(bool enabled);
 
-    bool present() const;
     // Whether some DRM device reports per-client statistics through fdinfo.
     bool fdinfoCapable() const { return !drmNodes_.empty(); }
     // Whether a /proc/<pid>/fd link target is one of those devices.
@@ -40,6 +39,9 @@ public:
     // Accounts one fdinfo text (its drm-* lines). Active: some engine ran since the client's previous
     // reading, or there is no previous reading yet.
     Client addFdinfo(pid_t pid, std::string_view text);
+    // Callers read an idle client's fdinfo at least this often (in begin() ticks); a client unread
+    // for several of these periods is forgotten.
+    static constexpr uint32_t kIdleReadTicks = 4;
     void sampleNvml(bool memory);
     void end();
 

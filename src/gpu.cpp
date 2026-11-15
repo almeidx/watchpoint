@@ -1,7 +1,6 @@
 #include "gpu.h"
 
 #include "paths.h"
-#include "procparse.h"
 
 #include <dirent.h>
 #include <dlfcn.h>
@@ -27,9 +26,9 @@ bool isNumber(std::string_view s)
 uint64_t parseSize(std::string_view value)
 {
     uint64_t n = 0;
-    if (!parse::number(value, n))
+    if (!procfs::number(value, n))
         return 0;
-    parse::skipBlanks(value);
+    procfs::skipBlanks(value);
     if (value.starts_with("KiB"))
         return n << 10;
     if (value.starts_with("MiB"))
@@ -245,11 +244,6 @@ void GpuMonitor::setNvmlEnabled(bool enabled)
     nvml_ = std::move(nvml);
 }
 
-bool GpuMonitor::present() const
-{
-    return !devices_.empty() || nvidiaPresent_;
-}
-
 bool GpuMonitor::isDrmNode(std::string_view linkTarget) const
 {
     return std::find(drmNodes_.begin(), drmNodes_.end(), linkTarget) != drmNodes_.end();
@@ -295,7 +289,7 @@ GpuMonitor::Client GpuMonitor::addFdinfo(pid_t pid, std::string_view text)
     uint64_t legacyVram = 0;
     bool haveResident = false;
     parsed_.clear();
-    parse::forEachField(text, [&](std::string_view key, std::string_view value) {
+    procfs::forEachField(text, [&](std::string_view key, std::string_view value) {
         if (!key.starts_with("drm-"))
             return;
         key.remove_prefix(4);
@@ -308,13 +302,13 @@ GpuMonitor::Client GpuMonitor::addFdinfo(pid_t pid, std::string_view text)
         if (key == "pdev") {
             pdev = value;
         } else if (key == "client-id") {
-            isClient = parse::number(value, clientId);
+            isClient = procfs::number(value, clientId);
         } else if (field("engine-capacity-")) {
-            parse::number(value, counter(key).capacity);
+            procfs::number(value, counter(key).capacity);
         } else if (field("engine-") || field("cycles-")) {
-            parse::number(value, counter(key).value);
+            procfs::number(value, counter(key).value);
         } else if (field("total-cycles-")) {
-            parse::number(value, counter(key).total);
+            procfs::number(value, counter(key).total);
         } else if (field("resident-")) {
             if (dedicatedRegion(key)) {
                 resident += parseSize(value);
@@ -428,8 +422,7 @@ void GpuMonitor::sampleNvml(bool memory)
 
 void GpuMonitor::end()
 {
-    // Idle clients are read less often (see Collector): forget one only after a long silence.
-    std::erase_if(clients_, [&](const auto &entry) { return tick_ - entry.second.seen > 16; });
+    std::erase_if(clients_, [&](const auto &entry) { return tick_ - entry.second.seen > 4 * kIdleReadTicks; });
     std::sort(samples_.begin(), samples_.end(), [](const Sample &a, const Sample &b) {
         if (a.pid != b.pid)
             return a.pid < b.pid;
@@ -472,7 +465,7 @@ void GpuMonitor::end()
     for (const auto &[device, engine, percent] : engineTotals)
         devices_[device].engineBusy = std::max(devices_[device].engineBusy, std::min(percent, 100.0f));
 
-    total_ = present() ? 0.0f : -1.0f;
+    total_ = !devices_.empty() || nvidiaPresent_ ? 0.0f : -1.0f;
     for (Device &device : devices_) {
         float busy = device.engineBusy;
         char text[16];

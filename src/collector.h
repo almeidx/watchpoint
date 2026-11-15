@@ -1,7 +1,8 @@
 #pragma once
 
 // The sampling engine: reads /proc, the privileged helper and the GPU backends into a Snapshot.
-// Not thread-safe; owned and driven by the Sampler thread.
+// Not thread-safe: created, driven and destroyed by the Sampler thread (the helper it starts lives
+// as long as it does).
 
 #include "apps.h"
 #include "gpu.h"
@@ -19,22 +20,13 @@ namespace wp {
 
 class Collector {
 public:
-    struct Options {
-        bool kernelThreads = false;
-        bool gpu = true;        // per-process GPU usage (NVML is loaded only while set)
-        bool gpuMemory = false; // per-process GPU memory (extra NVML queries)
-    };
-
     Collector();
     ~Collector();
     Collector(const Collector &) = delete;
     Collector &operator=(const Collector &) = delete;
 
-    // Spawns the privileged helper if it is installed; call on the sampling thread.
-    void startHelper();
-
     // Samples into `out`. A baseline sample only establishes counters: all rates are zero.
-    void collect(Snapshot &out, const Options &options, bool baseline);
+    void collect(Snapshot &out, const SampleOptions &options, bool baseline);
 
 private:
     struct Proc;
@@ -46,22 +38,25 @@ private:
 
     void sampleTotals(Totals &totals, bool rates, double seconds);
     void listPids();
-    bool admit(Proc &p, pid_t pid, bool rates, uint64_t now);
-    bool refresh(Proc &p, uint64_t now);
+    bool admit(Proc &p, pid_t pid, bool rates);
+    bool refresh(Proc &p);
+    bool readStat(Proc &p, procfs::Stat &stat);
     bool stillHiddenThread(const Proc &p);
     void applyStat(Proc &p, const procfs::Stat &stat);
-    void readCounters(Proc &p, const procfs::Stat &stat, uint64_t now);
+    void readCounters(Proc &p, const procfs::Stat &stat);
     bool ioDue(const Proc &p) const;
-    void readIo(Proc &p, uint64_t now);
+    void readIo(Proc &p);
+    void recordIo(Proc &p, uint64_t bytes) const;
+    void loseIo(Proc &p, int error) const;
     void retire(const Proc &p);
-    void classify(uint64_t now);
+    void classify();
     void examine(Proc &p);
     void resolve(Proc &p);
     bool joinedLater(const Proc &p);
-    uint32_t appOfExecutable(const Proc &p);
-    void sampleDevices(const Options &options, bool gpu, uint64_t now);
+    void sampleDevices(bool gpu, bool gpuMemory);
     void scanDrmFds(Proc &p);
-    bool readDrmFds(Proc &p); // whether any client was active
+    void readDrmFds(Proc &p);
+    void takeFdinfo(Proc &p, int32_t fd, std::string_view fdinfo);
     void onHelperRecord(const helper::Record &record, std::string_view payload);
     void noteUser(uid_t uid);
     void setKernelThreads(bool show);

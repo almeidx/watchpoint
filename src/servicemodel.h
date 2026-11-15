@@ -4,6 +4,8 @@
 // Manager. Units come from systemd over D-Bus (ListUnitsByPatterns), polled only while the tab is
 // shown; a service's main PID costs one property read, made only when it can have changed.
 
+#include "search.h"
+
 #include <QAbstractTableModel>
 #include <QString>
 #include <QTimer>
@@ -84,8 +86,7 @@ private:
     bool listing_ = false; // a ListUnitsByPatterns call is in flight
     bool failed_ = false;  // systemd is unreachable (warned once)
     int pendingPids_ = 0;
-    QString filter_;
-    pid_t filterPid_ = -1;
+    Search search_;
     int sortColumn_ = Name;
     Qt::SortOrder sortOrder_ = Qt::AscendingOrder;
 };

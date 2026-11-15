@@ -1,7 +1,5 @@
 #pragma once
 
-// File path helpers shared by the application lookups and GPU discovery.
-
 #include <climits>
 #include <cstdlib>
 #include <string>

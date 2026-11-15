@@ -5,6 +5,7 @@
 // Sorting and filtering happen inside the model; every snapshot is merged into persistent rows and
 // the layout is rebuilt, emitting one layout change only when its shape or order actually changed.
 
+#include "search.h"
 #include "snapshot.h"
 
 #include <QAbstractItemModel>
@@ -40,14 +41,16 @@ public:
     void setActive(bool active);
     void setGroupByType(bool on);
     void setFilter(const QString &text);
+    bool filtering() const { return !search_.empty(); }
     void setPalette(const QPalette &palette, const QFont &font);
-    // Whether the column applies to this layout: User and Description describe single processes.
+    // Whether the column applies to this layout: the grouped one lacks those that only describe
+    // single processes.
     bool hasColumn(int column) const;
 
     struct Target {
         pid_t pid;
         uint64_t startTime;
-        char state;
+        bool stopped; // suspended
     };
     // The processes behind a row: itself, or every member of a group.
     std::vector<Target> targets(const QModelIndex &index) const;
@@ -136,7 +139,6 @@ private:
     void retire(std::unique_ptr<ProcessRow> row);
     void sortChildren(std::vector<Node *> &children) const;
     int compare(const Entry *a, const Entry *b) const;
-    bool matches(const QString &text) const;
     bool matches(const ProcessRow &row) const;
     QModelIndex indexOf(const Node *node, int column = 0) const;
     const QIcon &groupIcon(const GroupRow &group) const;
@@ -166,8 +168,7 @@ private:
     bool helperActive_ = false;
     bool active_ = true;
     bool groupByType_ = true;
-    QString filter_;
-    std::optional<pid_t> filterPid_;
+    Search search_;
     int sortColumn_ = Cpu;
     Qt::SortOrder sortOrder_ = Qt::DescendingOrder;
 

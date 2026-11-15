@@ -1,7 +1,9 @@
 #include "mainwindow.h"
 
+#include "headerroles.h"
 #include "headerview.h"
 #include "itemdelegate.h"
+#include "processview.h"
 #include "procfs.h"
 
 #include <QAction>
@@ -32,7 +34,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <climits>
-#include <string>
+#include <string_view>
 
 namespace wp {
 namespace {
@@ -43,20 +45,20 @@ using namespace Qt::StringLiterals;
 // restored.
 constexpr int kHeaderVersion = 3;
 
+constexpr int kDefaultIntervalMs = 1000;
+
 enum class Delivery { Sent, Gone, Denied };
 
 // Signals exactly the process the user saw: the pidfd pins a process, and checking the start time
 // after opening it rules out a recycled pid.
-Delivery signalProcess(const ProcessModel::Target &target, int signal)
+Delivery signalProcess(int procDir, const ProcessModel::Target &target, int signal)
 {
     procfs::Fd pidfd(static_cast<int>(::syscall(SYS_pidfd_open, target.pid, 0)));
     if (!pidfd)
         return Delivery::Gone;
-    const std::string path = "/proc/" + std::to_string(target.pid) + "/stat";
     char text[1024];
-    const ssize_t n = procfs::readFile(AT_FDCWD, path.c_str(), text, sizeof text);
     procfs::Stat stat;
-    if (n <= 0 || !procfs::parseStat(std::string_view(text, static_cast<size_t>(n)), stat) || stat.startTime != target.startTime)
+    if (!procfs::readStat(procDir, target.pid, text, sizeof text, stat) || stat.startTime != target.startTime)
         return Delivery::Gone;
     if (::syscall(SYS_pidfd_send_signal, pidfd.get(), signal, nullptr, 0) == 0)
         return Delivery::Sent;
@@ -77,69 +79,48 @@ QString signalName(int signal)
     }
 }
 
+bool allStopped(const std::vector<ProcessModel::Target> &targets)
+{
+    return !targets.empty() && std::ranges::all_of(targets, &ProcessModel::Target::stopped);
+}
+
 } // namespace
 
 MainWindow::MainWindow()
-    : appsModel_(new ProcessModel(ProcessModel::Layout::Grouped, this))
-    , processesModel_(new ProcessModel(ProcessModel::Layout::Flat, this))
-    , servicesModel_(new ServiceModel(this))
-    , appsView_(new QTreeView(this))
-    , processesView_(new QTreeView(this))
+    : servicesModel_(new ServiceModel(this))
+    , appsView_(new ProcessView(ProcessModel::Layout::Grouped, this))
+    , processesView_(new ProcessView(ProcessModel::Layout::Flat, this))
     , servicesView_(new QTreeView(this))
     , tabs_(new QTabWidget(this))
     , search_(new QLineEdit(this))
 {
     createActions();
     createToolBar();
-    setUpView(appsView_, appsModel_);
-    setUpView(processesView_, processesModel_);
-    setUpView(servicesView_, servicesModel_);
-    appsModel_->setPalette(appsView_->palette(), appsView_->font());
-    processesModel_->setPalette(processesView_->palette(), processesView_->font());
-    processesView_->setRootIsDecorated(false);
+    servicesView_->setModel(servicesModel_);
     servicesView_->setRootIsDecorated(false);
+    setUpView(appsView_);
+    setUpView(processesView_);
+    setUpView(servicesView_);
     tabs_->setDocumentMode(true);
     tabs_->addTab(appsView_, tr("Apps"));
     tabs_->addTab(processesView_, tr("Processes"));
     tabs_->addTab(servicesView_, tr("Services"));
     setCentralWidget(tabs_);
     restoreSettings();
-    servicesModel_->setInterval(std::chrono::milliseconds(speed_->checkedAction()->data().toInt()));
 
-    const bool gpuMemory = columnShown(ProcessModel::GpuMemory);
-    const Sampler::Settings settings{std::chrono::milliseconds(speed_->checkedAction()->data().toInt()), kernelThreads_->isChecked(),
-                                     gpuMemory || columnShown(ProcessModel::Gpu), gpuMemory};
-    sampler_ = std::make_unique<Sampler>(settings,
+    servicesModel_->setInterval(interval());
+    // Started with the interval rather than given it afterwards, which would wake its thread.
+    sampler_ = std::make_unique<Sampler>(interval(), sampleOptions(),
                                          [this] { QMetaObject::invokeMethod(this, &MainWindow::onSnapshot, Qt::QueuedConnection); });
 
-    connect(speed_, &QActionGroup::triggered, this, [this](QAction *action) {
-        const std::chrono::milliseconds interval(action->data().toInt());
-        sampler_->setInterval(interval);
-        servicesModel_->setInterval(interval);
-    });
-    connect(kernelThreads_, &QAction::toggled, this, [this](bool on) { sampler_->setKernelThreads(on); });
-    connect(groupByType_, &QAction::toggled, this, [this](bool on) {
-        appsView_->setRootIsDecorated(!on);
-        appsModel_->setGroupByType(on);
-    });
-    for (ProcessModel *model : {appsModel_, processesModel_})
-        connect(search_, &QLineEdit::textChanged, model, &ProcessModel::setFilter);
+    connect(speed_, &QActionGroup::triggered, this, &MainWindow::applyInterval);
+    connect(kernelThreads_, &QAction::toggled, this, [this] { sampler_->setOptions(sampleOptions()); });
+    connect(groupByType_, &QAction::toggled, appsView_, &ProcessView::setGroupByType);
+    for (ProcessView *view : {appsView_, processesView_})
+        connect(search_, &QLineEdit::textChanged, view->processModel(), &ProcessModel::setFilter);
     connect(search_, &QLineEdit::textChanged, servicesModel_, &ServiceModel::setFilter);
     connect(servicesModel_, &ServiceModel::controlFailed, this, [this](const QString &unit, const QString &message) {
         QMessageBox::warning(this, tr("Service"), tr("Could not control %1:\n%2").arg(unit, message));
-    });
-    connect(appsModel_, &ProcessModel::layoutRebuilt, this, &MainWindow::restoreExpansion);
-    connect(appsView_, &QTreeView::expanded, this, [this](const QModelIndex &index) {
-        if (const uint32_t id = appsModel_->groupId(index); id && !restoringExpansion_)
-            expandedGroups_.insert(id);
-    });
-    connect(appsView_, &QTreeView::collapsed, this, [this](const QModelIndex &index) {
-        if (appsModel_->isSection(index)) {
-            appsView_->expand(index); // sections stay open, as in Windows
-            return;
-        }
-        if (const uint32_t id = appsModel_->groupId(index); id && !restoringExpansion_)
-            expandedGroups_.remove(id);
     });
     connect(tabs_, &QTabWidget::currentChanged, this, &MainWindow::onTabChanged);
     onTabChanged();
@@ -187,7 +168,7 @@ void MainWindow::createActions()
 
     speed_ = new QActionGroup(this);
     const std::pair<QString, int> speeds[] = {
-        {tr("High (0.5 s)"), 500}, {tr("Normal (1 s)"), 1000}, {tr("Low (4 s)"), 4000}, {tr("Paused"), 0}};
+        {tr("High (0.5 s)"), 500}, {tr("Normal (1 s)"), kDefaultIntervalMs}, {tr("Low (4 s)"), 4000}, {tr("Paused"), 0}};
     for (const auto &[label, ms] : speeds) {
         QAction *action = speed_->addAction(label);
         action->setCheckable(true);
@@ -242,10 +223,9 @@ void MainWindow::createToolBar()
     toolbar->addWidget(menuButton);
 }
 
-void MainWindow::setUpView(QTreeView *view, QAbstractItemModel *model)
+void MainWindow::setUpView(QTreeView *view)
 {
     view->setHeader(new HeaderView(view));
-    view->setModel(model);
     view->setItemDelegate(new ItemDelegate(view));
     view->setCurrentIndex(QModelIndex()); // no row is current until the user picks one
     view->setUniformRowHeights(true);
@@ -276,61 +256,34 @@ void MainWindow::restoreSettings()
         resize(1000, 680);
 
     const bool layoutsCurrent = settings.value("headerVersion").toInt() == kHeaderVersion;
-    const QFontMetrics metrics = appsView_->fontMetrics();
-    const auto width = [&](const QString &sample) { return metrics.horizontalAdvance(sample) + 3 * metrics.averageCharWidth(); };
-    for (QTreeView *view : {appsView_, processesView_}) {
-        const bool flat = view == processesView_;
-        QHeaderView *header = view->header();
-        if (!layoutsCurrent || !header->restoreState(settings.value(flat ? "processesHeader" : "header").toByteArray())) {
-            header->resizeSection(ProcessModel::Pid, width(u"4194304"_s));
-            header->resizeSection(ProcessModel::Status, width(tr("Suspended")));
-            header->resizeSection(ProcessModel::User, metrics.averageCharWidth() * 14);
-            header->resizeSection(ProcessModel::Cpu, width(u"100.0%"_s));
-            header->resizeSection(ProcessModel::Memory, width(u"999.9 MiB"_s));
-            header->resizeSection(ProcessModel::Disk, width(u"999.9 KiB/s"_s));
-            header->resizeSection(ProcessModel::Gpu, width(u"100.0%"_s));
-            header->resizeSection(ProcessModel::GpuMemory, width(u"999.9 MiB"_s));
-            header->resizeSection(ProcessModel::Description, metrics.averageCharWidth() * 30);
-            header->resizeSection(ProcessModel::CommandLine, metrics.averageCharWidth() * 60);
-            for (const int column : {ProcessModel::GpuMemory, ProcessModel::CommandLine})
-                view->setColumnHidden(column, true);
-            if (flat) { // like Windows' Details tab
-                header->setSortIndicator(ProcessModel::Name, Qt::AscendingOrder);
-            } else {
-                view->setColumnHidden(ProcessModel::Pid, true);
-                view->setColumnHidden(ProcessModel::Status, true);
-                header->setSortIndicator(ProcessModel::Cpu, Qt::DescendingOrder);
-            }
-        }
-        const auto *model = static_cast<const ProcessModel *>(view->model());
-        for (int column = 0; column < ProcessModel::ColumnCount; ++column) {
-            if (!model->hasColumn(column))
-                view->setColumnHidden(column, true);
-        }
-        header->setSectionResizeMode(ProcessModel::Name, QHeaderView::Stretch);
+    const auto restoreHeader = [&](QTreeView *view, QAnyStringView key, int stretchColumn) {
+        auto *header = static_cast<HeaderView *>(view->header());
+        if (!layoutsCurrent || !header->restoreState(settings.value(key).toByteArray()))
+            header->applyDefaults();
+        header->setSectionResizeMode(stretchColumn, QHeaderView::Stretch);
         view->setSortingEnabled(true); // applies the header's sort indicator to the model
+    };
+    restoreHeader(appsView_, "header", ProcessModel::Name);
+    restoreHeader(processesView_, "processesHeader", ProcessModel::Name);
+    restoreHeader(servicesView_, "servicesHeader", ServiceModel::Description);
+    for (ProcessView *view : {appsView_, processesView_}) {
+        for (int column = 0; column < ProcessModel::ColumnCount; ++column) {
+            if (!view->processModel()->hasColumn(column))
+                view->setColumnHidden(column, true);
+        }
     }
-
-    QHeaderView *services = servicesView_->header();
-    if (!layoutsCurrent || !services->restoreState(settings.value("servicesHeader").toByteArray())) {
-        services->resizeSection(ServiceModel::Name, metrics.averageCharWidth() * 32);
-        services->resizeSection(ServiceModel::Pid, width(u"4194304"_s));
-        services->resizeSection(ServiceModel::Status, width(tr("Reloading")));
-        services->setSortIndicator(ServiceModel::Name, Qt::AscendingOrder);
-    }
-    services->setSectionResizeMode(ServiceModel::Description, QHeaderView::Stretch);
-    servicesView_->setSortingEnabled(true);
 
     const bool grouped = settings.value("groupByType", true).toBool();
     groupByType_->setChecked(grouped);
-    appsView_->setRootIsDecorated(!grouped);
-    appsModel_->setGroupByType(grouped);
+    appsView_->setGroupByType(grouped);
     kernelThreads_->setChecked(settings.value("kernelThreads", false).toBool());
 
-    const int interval = settings.value("interval", 1000).toInt();
     const QList<QAction *> speeds = speed_->actions();
-    const auto it = std::find_if(speeds.begin(), speeds.end(), [&](QAction *a) { return a->data().toInt() == interval; });
-    (it != speeds.end() ? *it : speeds[1])->setChecked(true);
+    const auto speed = [&](int ms) { return std::ranges::find(speeds, ms, [](const QAction *action) { return action->data().toInt(); }); };
+    auto checked = speed(settings.value("interval", kDefaultIntervalMs).toInt());
+    if (checked == speeds.end())
+        checked = speed(kDefaultIntervalMs);
+    (*checked)->setChecked(true);
     tabs_->setCurrentIndex(settings.value("tab", 0).toInt());
 }
 
@@ -348,13 +301,33 @@ void MainWindow::saveSettings() const
     settings.setValue("interval", speed_->checkedAction()->data());
 }
 
+std::chrono::milliseconds MainWindow::interval() const
+{
+    return std::chrono::milliseconds(speed_->checkedAction()->data().toInt());
+}
+
+void MainWindow::applyInterval()
+{
+    const std::chrono::milliseconds interval = this->interval();
+    sampler_->setInterval(interval);
+    servicesModel_->setInterval(interval);
+}
+
+SampleOptions MainWindow::sampleOptions() const
+{
+    // GPU figures cost NVML (~20 MiB with libcuda) and fdinfo scans: only while shown, on either
+    // tab, since NVML takes a while to load and switching tabs should not reload it.
+    const bool gpuMemory = columnShown(ProcessModel::GpuMemory);
+    return {.kernelThreads = kernelThreads_->isChecked(), .gpu = gpuMemory || columnShown(ProcessModel::Gpu), .gpuMemory = gpuMemory};
+}
+
 void MainWindow::onSnapshot()
 {
     std::unique_ptr<Snapshot> snapshot = sampler_->take();
     if (!snapshot)
         return;
-    appsModel_->apply(*snapshot);
-    processesModel_->apply(*snapshot);
+    for (ProcessView *view : {appsView_, processesView_})
+        view->processModel()->apply(*snapshot);
     sampler_->recycle(std::move(snapshot));
     updateActions();
 }
@@ -363,27 +336,13 @@ void MainWindow::onTabChanged()
 {
     const QTreeView *view = currentView();
     // Only the shown tab's model keeps its layout (order, filter) up to date.
-    appsModel_->setActive(view == appsView_);
-    processesModel_->setActive(view == processesView_);
+    for (ProcessView *processes : {appsView_, processesView_})
+        processes->processModel()->setActive(view == processes);
     groupByType_->setEnabled(view == appsView_);
     search_->setPlaceholderText(view == servicesView_ ? tr("Search by name, PID or description")
                                                       : tr("Search by name, PID or command line"));
     updateActivity();
     updateActions();
-}
-
-void MainWindow::restoreExpansion()
-{
-    // Rows that left and re-entered the tree (or a new layout) lose their expansion in the view.
-    restoringExpansion_ = true;
-    appsModel_->forEachSectionRow([this](const QModelIndex &index) { appsView_->expand(index); });
-    const bool filtering = !search_->text().trimmed().isEmpty();
-    appsModel_->forEachGroupRow([&](uint32_t id, const QModelIndex &index) {
-        const bool expand = filtering || expandedGroups_.contains(id);
-        if (expand != appsView_->isExpanded(index))
-            appsView_->setExpanded(index, expand);
-    });
-    restoringExpansion_ = false;
 }
 
 QTreeView *MainWindow::currentView() const
@@ -394,7 +353,7 @@ QTreeView *MainWindow::currentView() const
 ProcessModel *MainWindow::currentModel() const
 {
     const QTreeView *view = currentView();
-    return view == appsView_ ? appsModel_ : view == processesView_ ? processesModel_ : nullptr;
+    return view == appsView_ ? appsView_->processModel() : view == processesView_ ? processesView_->processModel() : nullptr;
 }
 
 bool MainWindow::onServices() const
@@ -417,11 +376,9 @@ std::vector<ProcessModel::Target> MainWindow::selectedTargets() const
 void MainWindow::updateActions()
 {
     const std::vector<ProcessModel::Target> targets = selectedTargets();
-    const bool any = !targets.empty();
     for (QAction *action : {endTask_, kill_, suspend_, openLocation_})
-        action->setEnabled(any);
-    const bool stopped = any && std::all_of(targets.begin(), targets.end(), [](const auto &t) { return t.state == 'T'; });
-    suspend_->setText(stopped ? tr("Resume") : tr("Suspend"));
+        action->setEnabled(!targets.empty());
+    suspend_->setText(allStopped(targets) ? tr("Resume") : tr("Suspend"));
 
     // Service actions only show in the Services tab's context menu.
     QModelIndex service;
@@ -444,9 +401,10 @@ void MainWindow::controlService(ServiceModel::Action action)
 
 void MainWindow::sendSignal(int signal)
 {
+    const procfs::Fd proc(procfs::openDir(AT_FDCWD, "/proc"));
     QStringList denied;
     for (const ProcessModel::Target &target : selectedTargets()) {
-        if (signalProcess(target, signal) == Delivery::Denied)
+        if (signalProcess(proc.get(), target, signal) == Delivery::Denied)
             denied << QString::number(target.pid);
     }
     if (!denied.isEmpty()) {
@@ -463,9 +421,7 @@ void MainWindow::sendSignal(int signal)
 
 void MainWindow::toggleSuspend()
 {
-    const std::vector<ProcessModel::Target> targets = selectedTargets();
-    const bool stopped = !targets.empty() && std::all_of(targets.begin(), targets.end(), [](const auto &t) { return t.state == 'T'; });
-    sendSignal(stopped ? SIGCONT : SIGSTOP);
+    sendSignal(allStopped(selectedTargets()) ? SIGCONT : SIGSTOP);
 }
 
 void MainWindow::openFileLocation()
@@ -473,17 +429,15 @@ void MainWindow::openFileLocation()
     const std::vector<ProcessModel::Target> targets = selectedTargets();
     if (targets.empty())
         return;
-    const std::string link = "/proc/" + std::to_string(targets.front().pid) + "/exe";
-    char target[PATH_MAX];
-    const ssize_t n = ::readlink(link.c_str(), target, sizeof target);
-    if (n <= 0) {
+    const procfs::Fd proc(procfs::openDir(AT_FDCWD, "/proc"));
+    char buf[PATH_MAX];
+    const std::string_view path = procfs::exePath(proc.get(), targets.front().pid, buf);
+    if (path.empty()) {
         QMessageBox::information(this, tr("Open file location"), tr("The location of this program is not accessible."));
         return;
     }
-    QString path = QString::fromLocal8Bit(target, n);
-    if (path.endsWith(u" (deleted)"_s))
-        path.chop(10);
-    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+    const QString file = QString::fromLocal8Bit(path.data(), static_cast<qsizetype>(path.size()));
+    QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath()));
 }
 
 void MainWindow::showContextMenu(const QPoint &pos)
@@ -514,8 +468,7 @@ void MainWindow::populateColumnMenu(QMenu *menu)
     for (int column = 1; column < model->columnCount(); ++column) { // the name column always shows
         if (processes && !processes->hasColumn(column))
             continue;
-        const QString label = model->headerData(column, Qt::Horizontal, Qt::DisplayRole).toString().section(u'\n', -1);
-        QAction *action = menu->addAction(label);
+        QAction *action = menu->addAction(model->headerData(column, Qt::Horizontal, TitleRole).toString());
         action->setCheckable(true);
         action->setChecked(!view->isColumnHidden(column));
         connect(action, &QAction::toggled, this, [this, view, column](bool on) { setColumnVisible(view, column, on); });
@@ -525,12 +478,8 @@ void MainWindow::populateColumnMenu(QMenu *menu)
 void MainWindow::setColumnVisible(QTreeView *view, int column, bool visible)
 {
     view->setColumnHidden(column, !visible);
-    if (view != servicesView_ && (column == ProcessModel::Gpu || column == ProcessModel::GpuMemory)) {
-        // GPU figures cost NVML (~20 MiB with libcuda) and fdinfo scans: only while shown, on either
-        // tab, since NVML takes a while to load and switching tabs should not reload it.
-        const bool gpuMemory = columnShown(ProcessModel::GpuMemory);
-        sampler_->setGpu(gpuMemory || columnShown(ProcessModel::Gpu), gpuMemory);
-    }
+    if (view != servicesView_)
+        sampler_->setOptions(sampleOptions());
 }
 
 void MainWindow::updateActivity()
@@ -552,21 +501,8 @@ void MainWindow::closeEvent(QCloseEvent *event)
 
 void MainWindow::changeEvent(QEvent *event)
 {
-    switch (event->type()) {
-    case QEvent::WindowStateChange:
+    if (event->type() == QEvent::WindowStateChange)
         updateActivity();
-        break;
-    case QEvent::PaletteChange:
-    case QEvent::StyleChange:
-    case QEvent::FontChange:
-        for (const auto &[model, view] : {std::pair(appsModel_, appsView_), std::pair(processesModel_, processesView_)}) {
-            model->setPalette(view->palette(), view->font());
-            view->viewport()->update();
-        }
-        break;
-    default:
-        break;
-    }
     QMainWindow::changeEvent(event);
 }
 

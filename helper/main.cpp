@@ -12,7 +12,7 @@
 //    denies exactly the cross-process /proc reads this helper exists for.)
 
 #include "helperprotocol.h"
-#include "procparse.h"
+#include "procfs.h"
 
 #include <dirent.h>
 #include <fcntl.h>
@@ -23,7 +23,6 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
-#include <algorithm>
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
@@ -93,45 +92,6 @@ bool readExact(void *dst, size_t n)
     return true;
 }
 
-char *putDecimal(char *p, uint32_t v)
-{
-    char digits[10];
-    int n = 0;
-    do {
-        digits[n++] = static_cast<char>('0' + v % 10);
-        v /= 10;
-    } while (v != 0);
-    while (n > 0)
-        *p++ = digits[--n];
-    return p;
-}
-
-// "<pid>/<leaf>[/<fd>]", relative to /proc.
-void procPath(char (&buf)[48], int32_t pid, std::string_view leaf, int32_t fd = -1)
-{
-    char *p = putDecimal(buf, static_cast<uint32_t>(pid));
-    *p++ = '/';
-    p = std::copy(leaf.begin(), leaf.end(), p);
-    if (fd >= 0) {
-        *p++ = '/';
-        p = putDecimal(p, static_cast<uint32_t>(fd));
-    }
-    *p = '\0';
-}
-
-ssize_t readProc(const char *relative, char *buf, size_t cap)
-{
-    const int fd = openat(g_proc, relative, O_RDONLY | O_CLOEXEC | O_NOCTTY);
-    if (fd < 0)
-        return -1;
-    ssize_t n;
-    do
-        n = read(fd, buf, cap);
-    while (n < 0 && errno == EINTR);
-    close(fd);
-    return n;
-}
-
 bool isDrmLink(int dirfd, const char *path)
 {
     static constexpr std::string_view kPrefix = "/dev/dri/";
@@ -145,9 +105,8 @@ bool isDrmLink(int dirfd, const char *path)
 bool putFdinfo(int32_t pid, int32_t fd, bool emitEmpty)
 {
     char path[48];
-    procPath(path, pid, "fdinfo", fd);
     char text[8192];
-    const ssize_t n = readProc(path, text, sizeof text);
+    const ssize_t n = procfs::readFile(g_proc, procfs::pidPath(path, pid, "fdinfo", fd), text, sizeof text);
     char payload[kMaxPayload];
     uint32_t size = 0;
     bool client = false;
@@ -170,20 +129,18 @@ bool putFdinfo(int32_t pid, int32_t fd, bool emitEmpty)
 bool handleIo(int32_t pid)
 {
     char path[48];
-    procPath(path, pid, "io");
     char text[512];
-    const ssize_t n = readProc(path, text, sizeof text);
-    parse::IoCounters counters;
-    if (n > 0 && parse::ioCounters(std::string_view(text, static_cast<size_t>(n)), counters))
-        return putRecord(pid, kIo, &counters, sizeof counters);
+    const ssize_t n = procfs::readFile(g_proc, procfs::pidPath(path, pid, "io"), text, sizeof text);
+    uint64_t bytes;
+    if (n > 0 && procfs::parseIoBytes(std::string_view(text, static_cast<size_t>(n)), bytes))
+        return putRecord(pid, kIo, &bytes, sizeof bytes);
     return putRecord(pid, kIo, nullptr, 0);
 }
 
 bool handleFd(int32_t pid, int32_t fd)
 {
     char path[48];
-    procPath(path, pid, "fd", fd);
-    if (!isDrmLink(g_proc, path))
+    if (!isDrmLink(g_proc, procfs::pidPath(path, pid, "fd", fd)))
         return putRecord(pid, fd, nullptr, 0);
     return putFdinfo(pid, fd, true);
 }
@@ -191,24 +148,16 @@ bool handleFd(int32_t pid, int32_t fd)
 bool handleScan(int32_t pid)
 {
     char path[48];
-    procPath(path, pid, "fd");
-    const int dir = openat(g_proc, path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    const int dir = procfs::openDir(g_proc, procfs::pidPath(path, pid, "fd"));
     if (dir < 0)
         return true;
     alignas(dirent64) char entries[8192];
     bool ok = true;
-    for (long n; ok && (n = syscall(SYS_getdents64, dir, entries, sizeof entries)) > 0;) {
-        for (long offset = 0; ok && offset < n;) {
-            const auto *entry = reinterpret_cast<const dirent64 *>(entries + offset);
-            offset += entry->d_reclen;
-            std::string_view name(entry->d_name);
-            int32_t fd;
-            if (!parse::number(name, fd) || !name.empty())
-                continue; // "." and ".."
-            if (isDrmLink(dir, entry->d_name))
-                ok = putFdinfo(pid, fd, false);
-        }
-    }
+    procfs::forEachNumbered<int32_t>(dir, entries, sizeof entries, [&](int32_t fd, const char *name) {
+        if (isDrmLink(dir, name))
+            ok = putFdinfo(pid, fd, false);
+        return ok;
+    });
     close(dir);
     return ok;
 }
@@ -216,7 +165,7 @@ bool handleScan(int32_t pid)
 bool privileged()
 {
     char text[512];
-    return readProc("1/io", text, sizeof text) > 0;
+    return procfs::readFile(g_proc, "1/io", text, sizeof text) > 0;
 }
 
 bool confineSyscalls()
@@ -253,7 +202,7 @@ bool confineSyscalls()
 
 int main()
 {
-    g_proc = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    g_proc = procfs::openDir(AT_FDCWD, "/proc");
     if (g_proc < 0)
         return 1;
     const Hello hello{kMagic, kVersion, privileged() ? 1u : 0u};

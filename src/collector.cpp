@@ -1,20 +1,16 @@
 #include "collector.h"
 
 #include "paths.h"
-#include "procparse.h"
 
-#include <dirent.h>
 #include <fcntl.h>
 #include <pwd.h>
 #include <sys/resource.h>
-#include <sys/syscall.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
 #include <charconv>
-#include <climits>
 #include <cstring>
 #include <optional>
 
@@ -23,8 +19,7 @@ namespace {
 
 constexpr uint64_t kSettleNs = 3'000'000'000;   // re-examine young processes once they are this old
 constexpr uint32_t kRescanTicks = 64;           // DRM descriptor rescan period per process
-constexpr uint32_t kIdleDrmTicks = 4;           // fdinfo of idle GPU clients is read this rarely
-constexpr uint32_t kIdleIoTicks = 4;            // I/O counters of processes that did not run, likewise
+constexpr uint32_t kIdleIoTicks = 4;            // I/O counters of processes that did not run are read this rarely
 constexpr uint32_t kHiddenCheckTicks = 16;      // a hidden kernel thread's pid is re-checked for a takeover this often
 constexpr size_t kCommandLineCap = 4096;
 
@@ -43,16 +38,6 @@ void raiseDescriptorLimit()
         limit.rlim_cur = limit.rlim_max;
         ::setrlimit(RLIMIT_NOFILE, &limit);
     }
-}
-
-// "<pid>/<dir>/<fd>"
-const char *fdPath(char (&buf)[48], pid_t pid, std::string_view dir, int32_t fd)
-{
-    procfs::pidPath(buf, pid, dir);
-    char *end = buf + std::strlen(buf);
-    *end++ = '/';
-    *std::to_chars(end, buf + sizeof buf - 1, fd).ptr = '\0';
-    return buf;
 }
 
 // comm is cut to 15 characters; recover the full name from argv[0] when it extends comm.
@@ -96,6 +81,8 @@ std::optional<uint32_t> steamAppId(std::string_view argv)
 
 struct Collector::Proc {
     enum class Io : uint8_t { Direct, Helper, Unavailable };
+    // Examined from its /proc entries: not yet, while young (looked at again once settled), or for good.
+    enum class Looks : uint8_t { None, Young, Settled };
 
     pid_t pid = 0;
     pid_t ppid = 0;
@@ -103,7 +90,7 @@ struct Collector::Proc {
     uint64_t startTime = 0;
     char state = 'R';
     bool kernelThread = false;
-    uint8_t looks = 0;        // 0: not examined, 1: examined while young, 2: settled
+    Looks looks = Looks::None;
     Io io = Io::Unavailable;
     bool hasPrev = false;     // prevCpuTicks belongs to the previous sample
     bool infoDirty = true;
@@ -145,10 +132,10 @@ struct Collector::Proc {
 };
 
 Collector::Collector()
-    : proc_(::open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC))
-    , stat_(::open("/proc/stat", O_RDONLY | O_CLOEXEC))
-    , meminfo_(::open("/proc/meminfo", O_RDONLY | O_CLOEXEC))
-    , diskstats_(::open("/proc/diskstats", O_RDONLY | O_CLOEXEC))
+    : proc_(procfs::openDir(AT_FDCWD, "/proc"))
+    , stat_(procfs::openAt(AT_FDCWD, "/proc/stat"))
+    , meminfo_(procfs::openAt(AT_FDCWD, "/proc/meminfo"))
+    , diskstats_(procfs::openAt(AT_FDCWD, "/proc/diskstats"))
     , dents_(64 * 1024)
     , text_(64 * 1024) // one pread of /proc/stat or /proc/diskstats must not be truncated on large systems
 {
@@ -157,22 +144,10 @@ Collector::Collector()
     if (const long page = ::sysconf(_SC_PAGESIZE); page > 0)
         pageSize_ = static_cast<uint64_t>(page);
     raiseDescriptorLimit();
+    helper_.start();
 }
 
 Collector::~Collector() = default;
-
-void Collector::startHelper()
-{
-    std::vector<std::string> candidates;
-    char self[4096];
-    const ssize_t n = ::readlink("/proc/self/exe", self, sizeof self - 1);
-    if (n > 0) {
-        const std::string_view exe(self, static_cast<size_t>(n));
-        candidates.emplace_back(std::string(exe.substr(0, exe.rfind('/') + 1)) + "watchpoint-helper");
-    }
-    candidates.emplace_back(WATCHPOINT_HELPER_PATH);
-    helper_.start(candidates);
-}
 
 uint64_t Collector::startNs(uint64_t startTicks) const
 {
@@ -185,7 +160,7 @@ Collector::Proc *Collector::find(pid_t pid)
     return it != procs_.end() && it->pid == pid ? &*it : nullptr;
 }
 
-void Collector::collect(Snapshot &out, const Options &options, bool baseline)
+void Collector::collect(Snapshot &out, const SampleOptions &options, bool baseline)
 {
     out.clear();
     ++tick_;
@@ -198,7 +173,6 @@ void Collector::collect(Snapshot &out, const Options &options, bool baseline)
     sampleTotals(out.totals, rates, seconds);
     listPids();
 
-    // Merge the sorted pid listing with the sorted table of known processes.
     next_.clear();
     reaped_.clear();
     size_t i = 0;
@@ -208,13 +182,13 @@ void Collector::collect(Snapshot &out, const Options &options, bool baseline)
         if (i < procs_.size() && procs_[i].pid == pid) {
             Proc &p = procs_[i++];
             const bool hidden = p.kernelThread && !kernelThreads_;
-            if (hidden ? stillHiddenThread(p) : refresh(p, now)) {
+            if (hidden ? stillHiddenThread(p) : refresh(p)) {
                 next_.push_back(std::move(p));
                 continue;
             }
             retire(p); // exited, or the pid now belongs to another process
         }
-        if (!admit(next_.emplace_back(), pid, rates, now))
+        if (!admit(next_.emplace_back(), pid, rates))
             next_.pop_back();
     }
     while (i < procs_.size())
@@ -228,16 +202,16 @@ void Collector::collect(Snapshot &out, const Options &options, bool baseline)
             p->creditTick = tick_;
             // Its counters jumped by the child's total: take the reading now so the credit applies.
             if (p->io == Proc::Io::Direct && !p->ioFresh)
-                readIo(*p, now);
+                readIo(*p);
             else
                 p->nextIoRead = tick_;
         }
     }
-    classify(now);
+    classify();
     // NVML start-up is slow: never on the first sample, which should reach the screen at once.
     const bool gpu = options.gpu && tick_ > 1;
     gpu_.setNvmlEnabled(gpu);
-    sampleDevices(options, gpu, now);
+    sampleDevices(gpu, options.gpuMemory);
     emit(out, rates, seconds, gpu);
     lastNs_ = now;
 }
@@ -247,12 +221,12 @@ void Collector::sampleTotals(Totals &totals, bool rates, double seconds)
     ssize_t n = procfs::reread(stat_.get(), text_.data(), text_.size());
     if (n > 0) {
         std::string_view text(text_.data(), static_cast<size_t>(n));
-        std::string_view line = parse::nextLine(text);
+        std::string_view line = procfs::nextLine(text);
         if (line.starts_with("cpu ")) {
             line.remove_prefix(4);
             uint64_t v[8] = {}; // user nice system idle iowait irq softirq steal (guest is inside user)
             for (uint64_t &value : v)
-                parse::number(line, value);
+                procfs::number(line, value);
             const uint64_t busy = v[0] + v[1] + v[2] + v[5] + v[6] + v[7];
             const uint64_t total = busy + v[3] + v[4];
             if (rates && total > cpuTotal_ && busy >= cpuBusy_)
@@ -262,7 +236,7 @@ void Collector::sampleTotals(Totals &totals, bool rates, double seconds)
         }
         int cpus = 0;
         while (!text.empty()) {
-            line = parse::nextLine(text);
+            line = procfs::nextLine(text);
             if (line.size() < 4 || !line.starts_with("cpu") || line[3] < '0' || line[3] > '9')
                 break;
             ++cpus;
@@ -274,11 +248,11 @@ void Collector::sampleTotals(Totals &totals, bool rates, double seconds)
     n = procfs::reread(meminfo_.get(), text_.data(), text_.size());
     if (n > 0) {
         uint64_t total = 0, available = 0;
-        parse::forEachField(std::string_view(text_.data(), static_cast<size_t>(n)), [&](std::string_view key, std::string_view value) {
+        procfs::forEachField(std::string_view(text_.data(), static_cast<size_t>(n)), [&](std::string_view key, std::string_view value) {
             if (key == "MemTotal")
-                parse::number(value, total);
+                procfs::number(value, total);
             else if (key == "MemAvailable")
-                parse::number(value, available);
+                procfs::number(value, available);
         });
         if (total > 0 && available <= total) {
             totals.memoryTotal = total * 1024;
@@ -289,17 +263,17 @@ void Collector::sampleTotals(Totals &totals, bool rates, double seconds)
     // Busiest physical disk: share of wall time with I/O in flight (field 13 of /proc/diskstats).
     n = procfs::reread(diskstats_.get(), text_.data(), text_.size());
     for (std::string_view text(text_.data(), n > 0 ? static_cast<size_t>(n) : 0); !text.empty();) {
-        std::string_view line = parse::nextLine(text);
+        std::string_view line = procfs::nextLine(text);
         unsigned major, minor;
-        if (!parse::number(line, major) || !parse::number(line, minor))
+        if (!procfs::number(line, major) || !procfs::number(line, minor))
             continue;
-        parse::skipBlanks(line);
+        procfs::skipBlanks(line);
         const std::string_view name = line.substr(0, line.find(' '));
         line.remove_prefix(name.size());
         uint64_t f[10] = {};
         bool ok = true;
         for (uint64_t &value : f)
-            ok = ok && parse::number(line, value);
+            ok = ok && procfs::number(line, value);
         if (!ok)
             continue;
         auto disk = std::find_if(disks_.begin(), disks_.end(), [&](const Disk &d) { return d.name == name; });
@@ -321,32 +295,20 @@ void Collector::listPids()
 {
     pids_.clear();
     ::lseek(proc_.get(), 0, SEEK_SET);
-    for (long n; (n = ::syscall(SYS_getdents64, proc_.get(), dents_.data(), dents_.size())) > 0;) {
-        for (long offset = 0; offset < n;) {
-            const auto *entry = reinterpret_cast<const dirent64 *>(dents_.data() + offset);
-            offset += entry->d_reclen;
-            pid_t pid;
-            const char *name = entry->d_name;
-            const auto [end, ec] = std::from_chars(name, name + std::strlen(name), pid);
-            if (ec == std::errc{} && *end == '\0' && pid > 0)
-                pids_.push_back(pid);
-        }
-    }
+    procfs::forEachNumbered<pid_t>(proc_.get(), dents_.data(), dents_.size(), [this](pid_t pid, const char *) {
+        if (pid > 0)
+            pids_.push_back(pid);
+        return true;
+    });
     if (!std::is_sorted(pids_.begin(), pids_.end()))
         std::sort(pids_.begin(), pids_.end());
 }
 
-bool Collector::admit(Proc &p, pid_t pid, bool rates, uint64_t now)
+bool Collector::admit(Proc &p, pid_t pid, bool rates)
 {
-    char path[48];
     p.pid = pid;
-    const int fd = procfs::openAt(proc_.get(), procfs::pidPath(path, pid, "stat"));
-    if (fd < 0)
-        return false;
-    p.statFd.reset(fd);
     procfs::Stat stat;
-    const ssize_t n = procfs::reread(fd, text_.data(), text_.size());
-    if (n <= 0 || !procfs::parseStat(std::string_view(text_.data(), static_cast<size_t>(n)), stat))
+    if (!readStat(p, stat))
         return false;
     p.startTime = stat.startTime;
     p.kernelThread = (stat.flags & procfs::kPfKthread) != 0;
@@ -362,22 +324,22 @@ bool Collector::admit(Proc &p, pid_t pid, bool rates, uint64_t now)
         p.group = apps_.kernelGroup();
         p.section = Section::System;
         p.name = p.comm;
-        p.looks = 2;
+        p.looks = Proc::Looks::Settled;
         p.ioValid = true; // their I/O is charged to the processes they work for
         if (!kernelThreads_)
             p.statFd.reset();
         return true;
     }
+    char path[48];
     if (const int statm = procfs::openAt(proc_.get(), procfs::pidPath(path, pid, "statm")); statm >= 0)
         p.statmFd.reset(statm);
-    const int io = procfs::openAt(proc_.get(), procfs::pidPath(path, pid, "io"));
-    if (io >= 0) {
+    if (const int io = procfs::openAt(proc_.get(), procfs::pidPath(path, pid, "io")); io >= 0) {
         p.ioFd.reset(io);
         p.io = Proc::Io::Direct;
     } else {
-        p.io = (io == -EACCES || io == -EPERM) && helper_.active() ? Proc::Io::Helper : Proc::Io::Unavailable;
+        loseIo(p, io);
     }
-    readCounters(p, stat, now);
+    readCounters(p, stat);
     return true;
 }
 
@@ -388,16 +350,26 @@ bool Collector::stillHiddenThread(const Proc &p)
 {
     if ((tick_ + static_cast<uint32_t>(p.pid)) % kHiddenCheckTicks != 0)
         return true;
-    char path[48];
-    const ssize_t n = procfs::readFile(proc_.get(), procfs::pidPath(path, p.pid, "stat"), text_.data(), text_.size());
+    char buf[1024];
     procfs::Stat stat;
-    const bool parsed = n > 0 && procfs::parseStat(std::string_view(text_.data(), static_cast<size_t>(n)), stat);
-    return parsed && stat.startTime == p.startTime;
+    return procfs::readStat(proc_.get(), p.pid, buf, sizeof buf, stat) && stat.startTime == p.startTime;
 }
 
-bool Collector::refresh(Proc &p, uint64_t now)
+bool Collector::refresh(Proc &p)
 {
-    if (!p.statFd) { // kernel thread that was hidden until now
+    procfs::Stat stat;
+    if (!readStat(p, stat) || stat.startTime != p.startTime)
+        return false;
+    applyStat(p, stat);
+    if (!p.kernelThread)
+        readCounters(p, stat);
+    return true;
+}
+
+// stat is held open, except by hidden kernel threads.
+bool Collector::readStat(Proc &p, procfs::Stat &stat)
+{
+    if (!p.statFd) {
         char path[48];
         const int fd = procfs::openAt(proc_.get(), procfs::pidPath(path, p.pid, "stat"));
         if (fd < 0)
@@ -405,13 +377,7 @@ bool Collector::refresh(Proc &p, uint64_t now)
         p.statFd.reset(fd);
     }
     const ssize_t n = procfs::reread(p.statFd.get(), text_.data(), text_.size());
-    procfs::Stat stat;
-    if (n <= 0 || !procfs::parseStat(std::string_view(text_.data(), static_cast<size_t>(n)), stat) || stat.startTime != p.startTime)
-        return false;
-    applyStat(p, stat);
-    if (!p.kernelThread)
-        readCounters(p, stat, now);
-    return true;
+    return n > 0 && procfs::parseStat(std::string_view(text_.data(), static_cast<size_t>(n)), stat);
 }
 
 void Collector::applyStat(Proc &p, const procfs::Stat &stat)
@@ -424,13 +390,13 @@ void Collector::applyStat(Proc &p, const procfs::Stat &stat)
             p.name = stat.comm; // kworkers append their current workqueue
             p.infoDirty = true;
         } else if (!p.comm.empty()) {
-            p.looks = 0; // exec: name, command line, uid and group may all have changed
+            p.looks = Proc::Looks::None; // exec: name, command line, uid and group may all have changed
         }
         p.comm = stat.comm;
     }
 }
 
-void Collector::readCounters(Proc &p, const procfs::Stat &stat, uint64_t now)
+void Collector::readCounters(Proc &p, const procfs::Stat &stat)
 {
     if (p.statmFd && stat.rssPages != p.rssPages) {
         p.rssPages = stat.rssPages;
@@ -441,7 +407,7 @@ void Collector::readCounters(Proc &p, const procfs::Stat &stat, uint64_t now)
             p.memory = (resident > shared ? resident - shared : 0) * pageSize_;
     }
     if (p.io == Proc::Io::Direct && ioDue(p))
-        readIo(p, now);
+        readIo(p);
 }
 
 bool Collector::ioDue(const Proc &p) const
@@ -451,22 +417,32 @@ bool Collector::ioDue(const Proc &p) const
     return !p.prevIoValid || p.cpuTicks != p.prevCpuTicks || tick_ >= p.nextIoRead;
 }
 
-void Collector::readIo(Proc &p, uint64_t now)
+void Collector::readIo(Proc &p)
 {
     char buf[512];
     const ssize_t n = procfs::reread(p.ioFd.get(), buf, sizeof buf);
-    parse::IoCounters counters;
-    if (n > 0 && parse::ioCounters(std::string_view(buf, static_cast<size_t>(n)), counters)) {
-        p.ioBytes = counters.readBytes + counters.writeBytes;
-        p.ioNs = now;
-        p.ioValid = p.ioFresh = true;
+    uint64_t bytes;
+    if (n > 0 && procfs::parseIoBytes(std::string_view(buf, static_cast<size_t>(n)), bytes)) {
+        recordIo(p, bytes);
         p.nextIoRead = tick_ + kIdleIoTicks;
         return;
     }
-    // e.g. it exec'd a setuid binary
+    loseIo(p, static_cast<int>(n)); // e.g. it exec'd a setuid binary
+}
+
+void Collector::recordIo(Proc &p, uint64_t bytes) const
+{
+    p.ioBytes = bytes;
+    p.ioNs = nowNs_;
+    p.ioValid = p.ioFresh = true;
+}
+
+// After `error` (-errno) from opening or reading /proc/<pid>/io: the helper may still read it.
+void Collector::loseIo(Proc &p, int error) const
+{
     p.ioFd.reset();
     p.ioValid = false;
-    p.io = (n == -EACCES || n == -EPERM) && helper_.active() ? Proc::Io::Helper : Proc::Io::Unavailable;
+    p.io = (error == -EACCES || error == -EPERM) && helper_.active() ? Proc::Io::Helper : Proc::Io::Unavailable;
 }
 
 void Collector::retire(const Proc &p)
@@ -476,19 +452,19 @@ void Collector::retire(const Proc &p)
         reaped_.emplace_back(p.ppid, p.ioBytes);
 }
 
-void Collector::classify(uint64_t now)
+void Collector::classify()
 {
     examined_.clear();
     for (Proc &p : procs_) {
-        if (p.looks >= 2)
+        if (p.looks == Proc::Looks::Settled)
             continue;
         const uint64_t start = startNs(p.startTime);
-        const bool settled = now > start && now - start >= kSettleNs;
-        if (p.looks == 1 && !settled)
+        const bool settled = nowNs_ > start && nowNs_ - start >= kSettleNs;
+        if (p.looks == Proc::Looks::Young && !settled)
             continue;
         examine(p);
         examined_.push_back(&p);
-        p.looks = settled ? 2 : 1;
+        p.looks = settled ? Proc::Looks::Settled : Proc::Looks::Young;
         if (settled)
             p.nextFdScan = tick_; // look for DRM descriptors once the process has initialised
     }
@@ -500,7 +476,7 @@ void Collector::classify(uint64_t now)
 void Collector::examine(Proc &p)
 {
     char path[48];
-    if (p.looks == 0) {
+    if (p.looks == Proc::Looks::None) {
         const ssize_t n = procfs::readFile(proc_.get(), procfs::pidPath(path, p.pid, "status"), text_.data(), text_.size());
         if (n > 0)
             procfs::parseStatusUid(std::string_view(text_.data(), static_cast<size_t>(n)), p.uid);
@@ -561,7 +537,8 @@ void Collector::resolve(Proc &p)
         // that does not give each app a unit of its own (e.g. Vicinae without a launch prefix, run as
         // a service or as an application itself, such as from Plasma's autostart). Attributed by its
         // program.
-        if (const uint32_t app = appOfExecutable(p)) {
+        char exe[PATH_MAX];
+        if (const uint32_t app = apps_.launchedApp(paths::baseName(procfs::exePath(proc_.get(), p.pid, exe)), p.name)) {
             group = app;
             section = Section::Apps;
         }
@@ -584,30 +561,21 @@ bool Collector::joinedLater(const Proc &p)
     return p.cgroupGroup < oldest_.size() && oldest_[p.cgroupGroup] < p.startTime;
 }
 
-uint32_t Collector::appOfExecutable(const Proc &p)
-{
-    char path[48];
-    char target[PATH_MAX];
-    const ssize_t n = ::readlinkat(proc_.get(), procfs::pidPath(path, p.pid, "exe"), target, sizeof target);
-    std::string_view exe(target, n > 0 ? static_cast<size_t>(n) : 0);
-    if (exe.ends_with(" (deleted)")) // replaced by an upgrade while running
-        exe.remove_suffix(10);
-    return apps_.launchedApp(paths::baseName(exe), p.name);
-}
-
-void Collector::sampleDevices(const Options &options, bool gpu, uint64_t now)
+void Collector::sampleDevices(bool gpu, bool gpuMemory)
 {
     if (gpu)
-        gpu_.begin(now);
+        gpu_.begin(nowNs_);
     const bool drm = gpu && gpu_.fdinfoCapable();
     for (Proc &p : procs_) {
         if (p.kernelThread)
             continue;
-        const bool rescan = drm && p.looks == 2 && tick_ >= p.nextFdScan;
+        const bool rescan = drm && p.looks == Proc::Looks::Settled && tick_ >= p.nextFdScan;
         if (rescan)
             p.nextFdScan = tick_ + kRescanTicks + static_cast<uint32_t>(p.pid % 16);
         // Reading fdinfo is not free (drivers walk their buffer lists): idle clients back off.
-        const bool readDrm = rescan || (!p.drmFds.empty() && tick_ >= p.nextDrmRead);
+        const bool readDrm = rescan || (drm && !p.drmFds.empty() && tick_ >= p.nextDrmRead);
+        if (readDrm)
+            p.nextDrmRead = tick_ + GpuMonitor::kIdleReadTicks; // takeFdinfo shortens it for active clients
         if (p.io == Proc::Io::Helper) {
             if (ioDue(p)) {
                 helper_.add(p.pid, helper::kIo);
@@ -620,12 +588,10 @@ void Collector::sampleDevices(const Options &options, bool gpu, uint64_t now)
                 for (const int32_t fd : p.drmFds)
                     helper_.add(p.pid, fd);
             }
-            if (readDrm)
-                p.nextDrmRead = tick_ + kIdleDrmTicks; // onHelperRecord shortens it for active clients
-        } else if (drm && p.io == Proc::Io::Direct && readDrm) {
+        } else if (p.io == Proc::Io::Direct && readDrm) {
             if (rescan)
                 scanDrmFds(p);
-            p.nextDrmRead = tick_ + (readDrmFds(p) ? 1 : kIdleDrmTicks);
+            readDrmFds(p);
         }
     }
     if (!helper_.empty()) {
@@ -641,7 +607,7 @@ void Collector::sampleDevices(const Options &options, bool gpu, uint64_t now)
         }
     }
     if (gpu) {
-        gpu_.sampleNvml(options.gpuMemory);
+        gpu_.sampleNvml(gpuMemory);
         gpu_.end();
     }
 }
@@ -650,42 +616,42 @@ void Collector::scanDrmFds(Proc &p)
 {
     p.drmFds.clear();
     char path[48];
-    procfs::Fd dir(::openat(proc_.get(), procfs::pidPath(path, p.pid, "fd"), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+    const procfs::Fd dir(procfs::openDir(proc_.get(), procfs::pidPath(path, p.pid, "fd")));
     if (!dir)
         return;
-    for (long n; (n = ::syscall(SYS_getdents64, dir.get(), dents_.data(), dents_.size())) > 0;) {
-        for (long offset = 0; offset < n;) {
-            const auto *entry = reinterpret_cast<const dirent64 *>(dents_.data() + offset);
-            offset += entry->d_reclen;
-            int32_t fd;
-            const char *name = entry->d_name;
-            const auto [end, ec] = std::from_chars(name, name + std::strlen(name), fd);
-            if (ec != std::errc{} || *end != '\0')
-                continue;
-            char target[64];
-            const ssize_t len = ::readlinkat(dir.get(), name, target, sizeof target);
-            if (len > 0 && gpu_.isDrmNode(std::string_view(target, static_cast<size_t>(len))))
-                p.drmFds.push_back(fd);
-        }
+    procfs::forEachNumbered<int32_t>(dir.get(), dents_.data(), dents_.size(), [&](int32_t fd, const char *name) {
+        char target[64];
+        const ssize_t len = ::readlinkat(dir.get(), name, target, sizeof target);
+        if (len > 0 && gpu_.isDrmNode(std::string_view(target, static_cast<size_t>(len))))
+            p.drmFds.push_back(fd);
+        return true;
+    });
+}
+
+void Collector::readDrmFds(Proc &p)
+{
+    char path[48];
+    for (size_t i = p.drmFds.size(); i-- > 0;) {
+        const ssize_t n = procfs::readFile(proc_.get(), procfs::pidPath(path, p.pid, "fdinfo", p.drmFds[i]), text_.data(), text_.size());
+        takeFdinfo(p, p.drmFds[i], std::string_view(text_.data(), n > 0 ? static_cast<size_t>(n) : 0));
     }
 }
 
-bool Collector::readDrmFds(Proc &p)
+// One fdinfo reading of a DRM descriptor, from /proc or the helper; empty when it is not (or no
+// longer) a DRM client.
+void Collector::takeFdinfo(Proc &p, int32_t fd, std::string_view fdinfo)
 {
-    char path[48];
-    bool active = false;
-    for (size_t i = 0; i < p.drmFds.size();) {
-        const ssize_t n = procfs::readFile(proc_.get(), fdPath(path, p.pid, "fdinfo", p.drmFds[i]), text_.data(), text_.size());
-        const GpuMonitor::Client client = n > 0 ? gpu_.addFdinfo(p.pid, std::string_view(text_.data(), static_cast<size_t>(n)))
-                                                : GpuMonitor::Client::None;
-        if (client == GpuMonitor::Client::None) {
-            p.drmFds.erase(p.drmFds.begin() + static_cast<ptrdiff_t>(i)); // closed or reused for something else
-            continue;
-        }
-        active |= client == GpuMonitor::Client::Active;
-        ++i;
+    const auto known = std::find(p.drmFds.begin(), p.drmFds.end(), fd);
+    const GpuMonitor::Client client = fdinfo.empty() ? GpuMonitor::Client::None : gpu_.addFdinfo(p.pid, fdinfo);
+    if (client == GpuMonitor::Client::None) {
+        if (known != p.drmFds.end())
+            p.drmFds.erase(known);
+        return;
     }
-    return active;
+    if (known == p.drmFds.end())
+        p.drmFds.push_back(fd);
+    if (client == GpuMonitor::Client::Active)
+        p.nextDrmRead = tick_ + 1;
 }
 
 void Collector::onHelperRecord(const helper::Record &record, std::string_view payload)
@@ -693,29 +659,17 @@ void Collector::onHelperRecord(const helper::Record &record, std::string_view pa
     Proc *p = find(record.pid);
     if (!p)
         return;
-    if (record.fd == helper::kIo) {
-        parse::IoCounters counters;
-        if (payload.size() == sizeof counters) {
-            std::memcpy(&counters, payload.data(), sizeof counters);
-            p->ioBytes = counters.readBytes + counters.writeBytes;
-            p->ioNs = nowNs_;
-            p->ioValid = p->ioFresh = true;
-        } else {
-            p->ioValid = false;
-        }
+    if (record.fd != helper::kIo) {
+        takeFdinfo(*p, record.fd, payload);
         return;
     }
-    const auto known = std::find(p->drmFds.begin(), p->drmFds.end(), record.fd);
-    const GpuMonitor::Client client = payload.empty() ? GpuMonitor::Client::None : gpu_.addFdinfo(p->pid, payload);
-    if (client == GpuMonitor::Client::None) {
-        if (known != p->drmFds.end())
-            p->drmFds.erase(known);
-        return;
+    uint64_t bytes;
+    if (payload.size() == sizeof bytes) {
+        std::memcpy(&bytes, payload.data(), sizeof bytes);
+        recordIo(*p, bytes);
+    } else {
+        p->ioValid = false;
     }
-    if (known == p->drmFds.end())
-        p->drmFds.push_back(record.fd);
-    if (client == GpuMonitor::Client::Active)
-        p->nextDrmRead = tick_ + 1;
 }
 
 void Collector::noteUser(uid_t uid)

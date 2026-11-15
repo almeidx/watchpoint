@@ -5,8 +5,8 @@
 #include "servicemodel.h"
 
 #include <QMainWindow>
-#include <QSet>
 
+#include <chrono>
 #include <memory>
 #include <vector>
 
@@ -17,6 +17,8 @@ class QTabWidget;
 class QTreeView;
 
 namespace wp {
+
+class ProcessView;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -35,20 +37,23 @@ protected:
 private:
     void createActions();
     void createToolBar();
-    void setUpView(QTreeView *view, QAbstractItemModel *model);
+    void setUpView(QTreeView *view);
     void restoreSettings();
     void saveSettings() const;
 
     void onSnapshot();
     void onTabChanged();
-    void restoreExpansion();
     void updateActions();
     void updateActivity();
+
+    std::chrono::milliseconds interval() const; // of the checked speed
+    void applyInterval();
+    SampleOptions sampleOptions() const;
 
     QTreeView *currentView() const;
     ProcessModel *currentModel() const; // null on the Services tab
     bool onServices() const;
-    bool columnShown(int column) const; // on either tab
+    bool columnShown(int column) const; // on either process tab
     std::vector<ProcessModel::Target> selectedTargets() const;
     void sendSignal(int signal);
     void toggleSuspend();
@@ -58,11 +63,9 @@ private:
     void populateColumnMenu(QMenu *menu);
     void setColumnVisible(QTreeView *view, int column, bool visible);
 
-    ProcessModel *appsModel_;      // grouped
-    ProcessModel *processesModel_; // flat
     ServiceModel *servicesModel_;
-    QTreeView *appsView_;
-    QTreeView *processesView_;
+    ProcessView *appsView_;      // grouped
+    ProcessView *processesView_; // flat
     QTreeView *servicesView_;
     QTabWidget *tabs_;
     QLineEdit *search_;
@@ -77,8 +80,6 @@ private:
     QAction *groupByType_ = nullptr;
     QAction *kernelThreads_ = nullptr;
     QActionGroup *speed_ = nullptr;
-    QSet<uint32_t> expandedGroups_; // Apps tab
-    bool restoringExpansion_ = false;
     bool watchingWindow_ = false;
     std::unique_ptr<Sampler> sampler_; // last: its thread stops before anything else goes away
 };

@@ -1,5 +1,7 @@
 #include "headerview.h"
 
+#include "headerroles.h"
+
 #include <QStyle>
 #include <QStyleOptionHeader>
 
@@ -10,6 +12,24 @@ namespace wp {
 using namespace Qt::StringLiterals;
 
 HeaderView::HeaderView(QWidget *parent) : QHeaderView(Qt::Horizontal, parent) {}
+
+void HeaderView::applyDefaults()
+{
+    // Width samples are cell texts, drawn in the view's font.
+    const QFontMetrics metrics = parentWidget() ? parentWidget()->fontMetrics() : fontMetrics();
+    const int charWidth = metrics.averageCharWidth();
+    const QAbstractItemModel *model = this->model();
+    for (int section = 0; section < count(); ++section) {
+        const QVariant width = model->headerData(section, orientation(), DefaultWidthRole);
+        if (width.typeId() == QMetaType::QString)
+            resizeSection(section, metrics.horizontalAdvance(width.toString()) + 3 * charWidth);
+        else if (width.isValid())
+            resizeSection(section, width.toInt() * charWidth);
+        setSectionHidden(section, model->headerData(section, orientation(), DefaultHiddenRole).toBool());
+        if (const QVariant order = model->headerData(section, orientation(), DefaultSortRole); order.isValid())
+            setSortIndicator(section, static_cast<Qt::SortOrder>(order.toInt()));
+    }
+}
 
 QSize HeaderView::sizeHint() const
 {

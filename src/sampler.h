@@ -14,19 +14,10 @@
 
 namespace wp {
 
-class Collector;
-
 class Sampler {
 public:
-    struct Settings {
-        std::chrono::milliseconds interval{1000}; // zero pauses
-        bool kernelThreads = false;
-        bool gpu = true;        // GPU usage wanted (a GPU column is visible)
-        bool gpuMemory = false; // GPU memory wanted
-    };
-
     // `notify` runs on the sampling thread whenever the mailbox goes from empty to full.
-    Sampler(const Settings &settings, std::function<void()> notify);
+    Sampler(std::chrono::milliseconds interval, const SampleOptions &options, std::function<void()> notify);
     ~Sampler();
     Sampler(const Sampler &) = delete;
     Sampler &operator=(const Sampler &) = delete;
@@ -36,8 +27,7 @@ public:
 
     void setInterval(std::chrono::milliseconds interval); // zero pauses
     void setVisible(bool visible);                        // sampling stops while hidden
-    void setKernelThreads(bool show);
-    void setGpu(bool gpu, bool gpuMemory);
+    void setOptions(const SampleOptions &options);
     void refreshNow();
 
 private:
@@ -46,15 +36,12 @@ private:
     void wake();
 
     std::function<void()> notify_;
-    std::unique_ptr<Collector> collector_;
 
     std::mutex mutex_;
     std::condition_variable_any wakeup_;
-    std::chrono::milliseconds interval_{1000};
+    std::chrono::milliseconds interval_;
+    SampleOptions options_;
     bool visible_ = true;
-    bool kernelThreads_ = false;
-    bool gpu_ = true;
-    bool gpuMemory_ = false;
     bool woken_ = false;
     bool refresh_ = false; // "refresh now" requested
     std::unique_ptr<Snapshot> ready_;

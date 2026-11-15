@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
+#include <string>
 
 namespace wp {
 namespace {
@@ -33,8 +34,16 @@ HelperClient::~HelperClient()
     stop();
 }
 
-bool HelperClient::start(const std::vector<std::string> &candidates)
+bool HelperClient::start()
 {
+    std::vector<std::string> candidates;
+    char self[4096];
+    const ssize_t n = ::readlink("/proc/self/exe", self, sizeof self - 1);
+    if (n > 0) {
+        const std::string_view exe(self, static_cast<size_t>(n));
+        candidates.emplace_back(std::string(exe.substr(0, exe.rfind('/') + 1)) + "watchpoint-helper");
+    }
+    candidates.emplace_back(WATCHPOINT_HELPER_PATH);
     for (const std::string &path : candidates) {
         if (::access(path.c_str(), X_OK) != 0)
             continue;

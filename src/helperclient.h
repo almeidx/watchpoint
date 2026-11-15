@@ -7,7 +7,6 @@
 #include <sys/types.h>
 
 #include <functional>
-#include <string>
 #include <string_view>
 #include <vector>
 
@@ -20,8 +19,9 @@ public:
     HelperClient(const HelperClient &) = delete;
     HelperClient &operator=(const HelperClient &) = delete;
 
-    // Starts the first candidate that reports itself privileged. Returns whether one runs.
-    bool start(const std::vector<std::string> &candidates);
+    // Starts the helper next to this executable or the installed one, whichever first reports
+    // itself privileged. Returns whether one runs.
+    bool start();
     bool active() const { return socket_ >= 0; }
 
     void add(pid_t pid, int32_t fd) { items_.push_back({pid, fd}); }

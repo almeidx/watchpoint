@@ -27,7 +27,7 @@ add_compile_options(-Wall -Wextra -Wpedantic)
 set(WATCHPOINT_HELPER_PATH "${CMAKE_INSTALL_FULL_LIBEXECDIR}/watchpoint/watchpoint-helper")
 
 # Privileged helper (file capabilities): plain C++, no Qt, no exceptions, no heap.
-add_executable(watchpoint-helper helper/main.cpp)
+add_executable(watchpoint-helper helper/main.cpp src/procfs.cpp src/procfs.h src/helperprotocol.h)
 target_include_directories(watchpoint-helper PRIVATE src)
 target_compile_options(watchpoint-helper PRIVATE -fno-exceptions -fno-rtti)
 target_link_options(watchpoint-helper PRIVATE -Wl,--as-needed)
@@ -36,6 +36,7 @@ qt_add_executable(watchpoint
     src/apps.cpp src/apps.h
     src/collector.cpp src/collector.h
     src/gpu.cpp src/gpu.h
+    src/headerroles.h
     src/headerview.cpp src/headerview.h
     src/helperclient.cpp src/helperclient.h
     src/helperprotocol.h
@@ -44,9 +45,10 @@ qt_add_executable(watchpoint
     src/mainwindow.cpp src/mainwindow.h
     src/paths.h
     src/processmodel.cpp src/processmodel.h
+    src/processview.cpp src/processview.h
     src/procfs.cpp src/procfs.h
-    src/procparse.h
     src/sampler.cpp src/sampler.h
+    src/search.h
     src/servicemodel.cpp src/servicemodel.h
     src/snapshot.h
 )

@@ -13,6 +13,9 @@ class HeaderView final : public QHeaderView {
 public:
     explicit HeaderView(QWidget *parent = nullptr);
 
+    // Sizes, hides and sorts the sections as the model's default roles say.
+    void applyDefaults();
+
     QSize sizeHint() const override;
 
 protected:

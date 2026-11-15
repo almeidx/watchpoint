@@ -34,14 +34,8 @@ void carryOver(Snapshot &older, Snapshot &newer)
 
 } // namespace
 
-Sampler::Sampler(const Settings &settings, std::function<void()> notify)
-    : notify_(std::move(notify))
-    , collector_(std::make_unique<Collector>())
-    , interval_(settings.interval)
-    , kernelThreads_(settings.kernelThreads)
-    , gpu_(settings.gpu)
-    , gpuMemory_(settings.gpuMemory)
-    , thread_([this](const std::stop_token &stop) { run(stop); })
+Sampler::Sampler(std::chrono::milliseconds interval, const SampleOptions &options, std::function<void()> notify)
+    : notify_(std::move(notify)), interval_(interval), options_(options), thread_([this](const std::stop_token &stop) { run(stop); })
 {
 }
 
@@ -76,18 +70,14 @@ void Sampler::setVisible(bool visible)
     }
 }
 
-void Sampler::setKernelThreads(bool show)
+void Sampler::setOptions(const SampleOptions &options)
 {
     std::lock_guard lock(mutex_);
-    kernelThreads_ = show;
-    wake();
-}
-
-void Sampler::setGpu(bool gpu, bool gpuMemory)
-{
-    std::lock_guard lock(mutex_);
-    gpu_ = gpu;
-    gpuMemory_ = gpuMemory;
+    // Kernel threads join or leave the list: show that at once. GPU figures can wait a sample.
+    const bool kernelThreadsChanged = options.kernelThreads != options_.kernelThreads;
+    options_ = options;
+    if (kernelThreadsChanged)
+        wake();
 }
 
 void Sampler::refreshNow()
@@ -105,7 +95,7 @@ void Sampler::wake()
 
 void Sampler::run(const std::stop_token &stop)
 {
-    collector_->startHelper();
+    Collector collector;
     bool first = true;
     bool baseline = true;
     std::unique_ptr<Snapshot> withheld;
@@ -120,12 +110,12 @@ void Sampler::run(const std::stop_token &stop)
             baseline = !refresh_;
             continue;
         }
-        const Collector::Options options{kernelThreads_, gpu_, gpuMemory_};
+        const SampleOptions options = options_;
         const auto interval = interval_;
         std::unique_ptr<Snapshot> snapshot = spare_ ? std::move(spare_) : std::make_unique<Snapshot>();
         lock.unlock();
 
-        collector_->collect(*snapshot, options, baseline);
+        collector.collect(*snapshot, options, baseline);
         if (withheld)
             carryOver(*withheld, *snapshot);
 

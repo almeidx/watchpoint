@@ -8,7 +8,7 @@
 namespace wp::helper {
 
 inline constexpr uint32_t kMagic = 0x31485057; // "WPH1"
-inline constexpr uint32_t kVersion = 1;
+inline constexpr uint32_t kVersion = 2;
 
 // Sent once by the helper after start-up.
 struct Hello {
@@ -36,7 +36,7 @@ inline constexpr uint32_t kMaxPayload = 4096;
 
 // The response is a sequence of Records, each followed by `size` payload bytes, terminated by a
 // Record with pid 0.
-//  - kIo: payload is a parse::IoCounters, empty when unreadable.
+//  - kIo: payload is a uint64_t, the bytes of block I/O (procfs::parseIoBytes); empty when unreadable.
 //  - fd >= 0: payload holds the drm-* lines of /proc/<pid>/fdinfo/<fd>; empty when that descriptor
 //    is not (or no longer) a DRM client.
 //  - kScanDrm: one Record per DRM descriptor found, with Record.fd set and the same payload.
