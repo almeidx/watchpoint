@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.1-alpha.3] - 2026-11-16
+
+- feat: add Performance tab with resource graphs
+- refactor: untangle /proc access, sampling options and column definitions
+- chore: add url to PKGBUILD
+
 ## [0.1.1-alpha.2] - 2026-11-04
 
 - feat: add Services tab to control systemd services
