@@ -36,14 +36,17 @@ qt_add_executable(watchpoint
     src/apps.cpp src/apps.h
     src/collector.cpp src/collector.h
     src/gpu.cpp src/gpu.h
+    src/graph.cpp src/graph.h
     src/headerroles.h
     src/headerview.cpp src/headerview.h
     src/helperclient.cpp src/helperclient.h
     src/helperprotocol.h
+    src/history.h
     src/itemdelegate.cpp src/itemdelegate.h
     src/main.cpp
     src/mainwindow.cpp src/mainwindow.h
     src/paths.h
+    src/performanceview.cpp src/performanceview.h
     src/processmodel.cpp src/processmodel.h
     src/processview.cpp src/processview.h
     src/procfs.cpp src/procfs.h
@@ -51,6 +54,8 @@ qt_add_executable(watchpoint
     src/search.h
     src/servicemodel.cpp src/servicemodel.h
     src/snapshot.h
+    src/sysinfo.cpp src/sysinfo.h
+    src/units.cpp src/units.h
 )
 target_link_libraries(watchpoint PRIVATE Qt6::Widgets Qt6::DBus Threads::Threads ${CMAKE_DL_LIBS})
 target_link_options(watchpoint PRIVATE -Wl,--as-needed)

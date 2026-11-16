@@ -33,10 +33,22 @@ private:
     struct Disk {
         std::string name;
         uint64_t ioMs = 0;
+        uint64_t sectorsRead = 0;
+        uint64_t sectorsWritten = 0;
+        bool physical = false;
+    };
+    struct Interface {
+        std::string name;
+        uint64_t received = 0; // bytes
+        uint64_t sent = 0;
         bool physical = false;
     };
 
-    void sampleTotals(Totals &totals, bool rates, double seconds);
+    void sampleCpu(Totals &totals, bool rates);
+    void sampleMemory(Totals &totals, System &system);
+    void sampleDisks(Totals &totals, System &system, bool rates, double seconds);
+    void sampleNetworks(System &system, bool rates, double seconds);
+    void sampleCpuFrequency(System &system);
     void listPids();
     bool admit(Proc &p, pid_t pid, bool rates);
     bool refresh(Proc &p);
@@ -68,6 +80,7 @@ private:
     procfs::Fd stat_;
     procfs::Fd meminfo_;
     procfs::Fd diskstats_;
+    procfs::Fd netdev_;
     AppRegistry apps_;
     GpuMonitor gpu_;
     HelperClient helper_;
@@ -79,6 +92,9 @@ private:
     std::vector<uid_t> users_;      // ascending: uids whose name was looked up
     std::vector<UserInfo> newUsers_; // looked up since the previous emit()
     std::vector<Disk> disks_;
+    std::vector<Interface> interfaces_;
+    std::vector<procfs::Fd> cpuFrequency_; // scaling_cur_freq of each CPU, opened on first use
+    bool cpuFrequencyOpened_ = false;
     std::vector<char> dents_;
     std::vector<char> text_;
     std::vector<Proc *> examined_;  // by the current classify()

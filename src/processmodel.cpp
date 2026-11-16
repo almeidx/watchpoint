@@ -1,6 +1,7 @@
 #include "processmodel.h"
 
 #include "headerroles.h"
+#include "units.h"
 
 #include <QFileInfo>
 #include <QLocale>
@@ -13,42 +14,7 @@ namespace wp {
 namespace {
 
 using namespace Qt::StringLiterals;
-
-constexpr double kKiB = 1024.0;
-constexpr double kMiB = kKiB * 1024.0;
-constexpr double kGiB = kMiB * 1024.0;
-
-QString percent(double value)
-{
-    if (value < 0.05)
-        return u"0%"_s;
-    return QLocale().toString(value, 'f', 1) + u'%';
-}
-
-// Binary units, switching at 1000 so that values stay within five significant characters.
-QString bytes(double value)
-{
-    if (value <= 0)
-        return u"0 MiB"_s;
-    const QLocale locale;
-    if (value >= 1000 * kMiB)
-        return locale.toString(value / kGiB, 'f', 2) + u" GiB"_s;
-    if (value >= 1000 * kKiB)
-        return locale.toString(value / kMiB, 'f', 1) + u" MiB"_s;
-    return locale.toString(std::max(1.0, std::round(value / kKiB)), 'f', 0) + u" KiB"_s;
-}
-
-QString rate(double value)
-{
-    if (value <= 0)
-        return u"0 MiB/s"_s;
-    const QLocale locale;
-    if (value >= 1000 * kMiB)
-        return locale.toString(value / kGiB, 'f', 2) + u" GiB/s"_s;
-    if (value >= 1000 * kKiB)
-        return locale.toString(value / kMiB, 'f', 1) + u" MiB/s"_s;
-    return locale.toString(value / kKiB, 'f', 1) + u" KiB/s"_s;
-}
+using namespace units;
 
 QString headerWithTotal(float total, const QString &label)
 {

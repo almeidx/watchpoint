@@ -99,6 +99,16 @@ bool number(std::string_view &s, T &out)
     return true;
 }
 
+// A /proc or /sys file holding one number, re-read through its descriptor (see reread()).
+template<class T>
+bool rereadNumber(int fd, T &out)
+{
+    char text[32];
+    const ssize_t n = reread(fd, text, sizeof text);
+    std::string_view s(text, n > 0 ? static_cast<size_t>(n) : 0);
+    return number(s, out);
+}
+
 // Splits off the first line of `text` (without the newline).
 inline std::string_view nextLine(std::string_view &text)
 {
@@ -135,6 +145,7 @@ struct Stat {
     uint64_t stime = 0;
     uint64_t startTime = 0;
     uint64_t rssPages = 0;
+    uint32_t threads = 1;
 };
 
 bool parseStat(std::string_view text, Stat &out);

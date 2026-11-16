@@ -86,6 +86,7 @@ bool parseStat(std::string_view text, Stat &out)
     out.flags = static_cast<uint32_t>(f[5]);
     out.utime = static_cast<uint64_t>(f[10]);
     out.stime = static_cast<uint64_t>(f[11]);
+    out.threads = static_cast<uint32_t>(f[16]);
     out.startTime = static_cast<uint64_t>(f[18]);
     out.rssPages = static_cast<uint64_t>(f[20]);
     return true;

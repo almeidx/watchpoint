@@ -13,8 +13,9 @@ namespace wp {
 
 struct SampleOptions {
     bool kernelThreads = false;
-    bool gpu = true;        // per-process GPU usage (NVML is loaded only while set)
+    bool gpu = true;        // GPU usage, per process and per device (NVML is loaded only while set)
     bool gpuMemory = false; // per-process GPU memory (extra NVML queries)
+    bool cpuFrequency = false; // System::cpuFrequency (one sysfs read per CPU)
 };
 
 enum class Section : uint8_t { Apps, Background, System };
@@ -65,13 +66,63 @@ struct Totals {
     float gpu = -1;           // busiest GPU engine; negative without a GPU
 };
 
+// Per-device figures of the Performance tab. Devices go by their kernel names.
+struct DiskSample {
+    std::string name;    // "nvme0n1"
+    float active = 0;    // percent of time with I/O in flight
+    double readRate = 0; // bytes per second
+    double writeRate = 0;
+};
+
+struct NetworkSample {
+    std::string name;       // "wlan0"
+    double receiveRate = 0; // bytes per second
+    double sendRate = 0;
+};
+
+struct GpuSample {
+    std::string slot;         // bus address: "0000:03:00.0"
+    float busy = 0;           // busiest engine, percent
+    uint64_t memoryUsed = 0;  // dedicated memory, bytes
+    uint64_t memoryTotal = 0; // 0: not reported
+};
+
+struct System {
+    uint32_t processes = 0; // those in Snapshot::processes
+    uint32_t threads = 0;   // of those processes
+    float cpuFrequency = 0; // MHz, mean over all CPUs; 0 when not sampled or not reported
+    uint64_t memoryAvailable = 0;
+    uint64_t memoryCached = 0; // page cache and buffers
+    uint64_t committed = 0;
+    uint64_t commitLimit = 0;
+    uint64_t swapTotal = 0;
+    uint64_t swapFree = 0;
+    std::vector<DiskSample> disks;       // physical disks
+    std::vector<NetworkSample> networks; // physical interfaces
+    std::vector<GpuSample> gpus;
+    bool gpusSampled = false; // `gpus` is empty while GPUs are not sampled (see SampleOptions::gpu)
+
+    void clear()
+    {
+        processes = threads = 0;
+        cpuFrequency = 0;
+        memoryAvailable = memoryCached = committed = commitLimit = swapTotal = swapFree = 0;
+        disks.clear();
+        networks.clear();
+        gpus.clear();
+        gpusSampled = false;
+    }
+};
+
 struct Snapshot {
     std::vector<ProcessSample> processes; // ascending pid
     std::vector<ProcessInfo> infos;
     std::vector<GroupInfo> groups;        // created since the previous snapshot
     std::vector<UserInfo> users;          // looked up since the previous snapshot
     Totals totals;
+    System system;
     bool helperActive = false;
+    bool baseline = false; // counters only: every rate is zero
 
     void clear()
     {
@@ -80,7 +131,9 @@ struct Snapshot {
         groups.clear();
         users.clear();
         totals = {};
+        system.clear();
         helperActive = false;
+        baseline = false;
     }
 };
 

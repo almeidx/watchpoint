@@ -18,6 +18,7 @@ class QTreeView;
 
 namespace wp {
 
+class PerformanceView;
 class ProcessView;
 
 class MainWindow final : public QMainWindow {
@@ -50,9 +51,10 @@ private:
     void applyInterval();
     SampleOptions sampleOptions() const;
 
-    QTreeView *currentView() const;
-    ProcessModel *currentModel() const; // null on the Services tab
+    QTreeView *currentView() const;     // null on the Performance tab
+    ProcessModel *currentModel() const; // null outside the process tabs
     bool onServices() const;
+    bool onPerformance() const;
     bool columnShown(int column) const; // on either process tab
     std::vector<ProcessModel::Target> selectedTargets() const;
     void sendSignal(int signal);
@@ -67,8 +69,10 @@ private:
     ProcessView *appsView_;      // grouped
     ProcessView *processesView_; // flat
     QTreeView *servicesView_;
+    PerformanceView *performance_;
     QTabWidget *tabs_;
     QLineEdit *search_;
+    QAction *columns_ = nullptr; // the Columns menu
     QAction *endTask_ = nullptr;
     QAction *kill_ = nullptr;
     QAction *suspend_ = nullptr;

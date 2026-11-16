@@ -3,6 +3,7 @@
 #include "headerroles.h"
 #include "headerview.h"
 #include "itemdelegate.h"
+#include "performanceview.h"
 #include "processview.h"
 #include "procfs.h"
 
@@ -91,6 +92,7 @@ MainWindow::MainWindow()
     , appsView_(new ProcessView(ProcessModel::Layout::Grouped, this))
     , processesView_(new ProcessView(ProcessModel::Layout::Flat, this))
     , servicesView_(new QTreeView(this))
+    , performance_(new PerformanceView(this))
     , tabs_(new QTabWidget(this))
     , search_(new QLineEdit(this))
 {
@@ -104,11 +106,13 @@ MainWindow::MainWindow()
     tabs_->setDocumentMode(true);
     tabs_->addTab(appsView_, tr("Apps"));
     tabs_->addTab(processesView_, tr("Processes"));
+    tabs_->addTab(performance_, tr("Performance"));
     tabs_->addTab(servicesView_, tr("Services"));
     setCentralWidget(tabs_);
     restoreSettings();
 
     servicesModel_->setInterval(interval());
+    performance_->setInterval(interval());
     // Started with the interval rather than given it afterwards, which would wake its thread.
     sampler_ = std::make_unique<Sampler>(interval(), sampleOptions(),
                                          [this] { QMetaObject::invokeMethod(this, &MainWindow::onSnapshot, Qt::QueuedConnection); });
@@ -210,6 +214,7 @@ void MainWindow::createToolBar()
     menu->addAction(groupByType_);
     menu->addAction(kernelThreads_);
     QMenu *columns = menu->addMenu(tr("Columns"));
+    columns_ = columns->menuAction();
     connect(columns, &QMenu::aboutToShow, this, [this, columns] { populateColumnMenu(columns); });
     menu->addSeparator();
     QAction *quit = menu->addAction(QIcon::fromTheme(u"application-exit"_s), tr("Quit"), QKeySequence::Quit, this, &QWidget::close);
@@ -311,14 +316,19 @@ void MainWindow::applyInterval()
     const std::chrono::milliseconds interval = this->interval();
     sampler_->setInterval(interval);
     servicesModel_->setInterval(interval);
+    performance_->setInterval(interval);
 }
 
 SampleOptions MainWindow::sampleOptions() const
 {
-    // GPU figures cost NVML (~20 MiB with libcuda) and fdinfo scans: only while shown, on either
-    // tab, since NVML takes a while to load and switching tabs should not reload it.
+    // GPU figures cost NVML (~20 MiB with libcuda) and fdinfo scans: only while shown, in a column
+    // of either process tab (since NVML takes a while to load, switching between them should not
+    // reload it) or on the Performance tab.
     const bool gpuMemory = columnShown(ProcessModel::GpuMemory);
-    return {.kernelThreads = kernelThreads_->isChecked(), .gpu = gpuMemory || columnShown(ProcessModel::Gpu), .gpuMemory = gpuMemory};
+    return {.kernelThreads = kernelThreads_->isChecked(),
+            .gpu = gpuMemory || columnShown(ProcessModel::Gpu) || onPerformance(),
+            .gpuMemory = gpuMemory,
+            .cpuFrequency = onPerformance()};
 }
 
 void MainWindow::onSnapshot()
@@ -328,6 +338,7 @@ void MainWindow::onSnapshot()
         return;
     for (ProcessView *view : {appsView_, processesView_})
         view->processModel()->apply(*snapshot);
+    performance_->apply(*snapshot);
     sampler_->recycle(std::move(snapshot));
     updateActions();
 }
@@ -339,15 +350,19 @@ void MainWindow::onTabChanged()
     for (ProcessView *processes : {appsView_, processesView_})
         processes->processModel()->setActive(view == processes);
     groupByType_->setEnabled(view == appsView_);
-    search_->setPlaceholderText(view == servicesView_ ? tr("Search by name, PID or description")
-                                                      : tr("Search by name, PID or command line"));
+    columns_->setEnabled(view != nullptr);
+    search_->setEnabled(view != nullptr);
+    search_->setPlaceholderText(!view                   ? QString()
+                                : view == servicesView_ ? tr("Search by name, PID or description")
+                                                        : tr("Search by name, PID or command line"));
+    sampler_->setOptions(sampleOptions());
     updateActivity();
     updateActions();
 }
 
 QTreeView *MainWindow::currentView() const
 {
-    return static_cast<QTreeView *>(tabs_->currentWidget());
+    return qobject_cast<QTreeView *>(tabs_->currentWidget());
 }
 
 ProcessModel *MainWindow::currentModel() const
@@ -361,6 +376,11 @@ bool MainWindow::onServices() const
     return currentView() == servicesView_;
 }
 
+bool MainWindow::onPerformance() const
+{
+    return tabs_->currentWidget() == performance_;
+}
+
 bool MainWindow::columnShown(int column) const
 {
     return !appsView_->isColumnHidden(column) || !processesView_->isColumnHidden(column);
@@ -369,8 +389,10 @@ bool MainWindow::columnShown(int column) const
 std::vector<ProcessModel::Target> MainWindow::selectedTargets() const
 {
     const ProcessModel *model = currentModel();
+    if (!model)
+        return {};
     const QModelIndexList rows = currentView()->selectionModel()->selectedRows();
-    return !model || rows.isEmpty() ? std::vector<ProcessModel::Target>() : model->targets(rows.front());
+    return rows.isEmpty() ? std::vector<ProcessModel::Target>() : model->targets(rows.front());
 }
 
 void MainWindow::updateActions()
@@ -463,6 +485,8 @@ void MainWindow::populateColumnMenu(QMenu *menu)
 {
     menu->clear();
     QTreeView *view = currentView();
+    if (!view)
+        return;
     const ProcessModel *processes = currentModel();
     const QAbstractItemModel *model = view->model();
     for (int column = 1; column < model->columnCount(); ++column) { // the name column always shows
@@ -491,6 +515,7 @@ void MainWindow::updateActivity()
     // The Services tab shows no process figures: sampling them would be wasted.
     sampler_->setVisible(visible && !onServices());
     servicesModel_->setActive(visible && onServices());
+    performance_->setActive(visible && onPerformance());
 }
 
 void MainWindow::closeEvent(QCloseEvent *event)

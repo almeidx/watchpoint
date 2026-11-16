@@ -6,6 +6,7 @@ Fast, native task manager for Linux, modelled on the Windows Task Manager.
 
 - **Apps** tab: processes grouped by app, split into apps, background and system processes.
 - **Processes** tab: every process with PID, status, user and command line.
+- **Performance** tab: history graphs and details for the CPU, memory, each disk, network adapter and GPU.
 - **Services** tab: systemd system services with PID, description and status; start, stop and restart them.
 - **CPU, memory, disk and GPU usage** per app and process, with totals in the column headers.
 - **End task, kill, suspend and resume**, with an admin prompt for processes you don't own.

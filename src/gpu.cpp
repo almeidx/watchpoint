@@ -9,7 +9,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <cstring>
 #include <tuple>
 #include <type_traits>
@@ -55,6 +54,12 @@ struct NvmlUtilization {
     unsigned int memory;
 };
 
+struct NvmlMemory {
+    unsigned long long total;
+    unsigned long long free;
+    unsigned long long used;
+};
+
 struct NvmlProcessSample {
     unsigned int pid;
     unsigned long long timeStamp; // CPU timestamp, microseconds
@@ -88,6 +93,7 @@ struct GpuMonitor::Nvml {
     void *library = nullptr;
     int (*shutdown)() = nullptr;
     int (*utilizationRates)(NvmlDevice, NvmlUtilization *) = nullptr;
+    int (*memoryInfo)(NvmlDevice, NvmlMemory *) = nullptr;
     int (*encoderUtilization)(NvmlDevice, unsigned int *, unsigned int *) = nullptr;
     int (*decoderUtilization)(NvmlDevice, unsigned int *, unsigned int *) = nullptr;
     int (*processUtilization)(NvmlDevice, NvmlProcessSample *, unsigned int *, unsigned long long) = nullptr;
@@ -96,9 +102,12 @@ struct GpuMonitor::Nvml {
 
     struct Gpu {
         NvmlDevice handle = nullptr;
+        std::string slot;
         procfs::Fd runtimeStatus; // PCI runtime PM state: NVML calls would wake a suspended GPU
         unsigned long long lastSeen = 0;
         float busy = 0;
+        uint64_t memoryUsed = 0;
+        uint64_t memoryTotal = 0;
         // The running-process lists cost ~1 ms per call: refreshed every kMemoryTicks samples.
         std::vector<std::pair<pid_t, uint64_t>> memory;
         uint32_t memoryAge = 0;
@@ -177,6 +186,8 @@ GpuMonitor::GpuMonitor()
             Device &d = devices_.emplace_back();
             d.pdev = pdev;
             d.busy.reset(::open((device + "/gpu_busy_percent").c_str(), O_RDONLY | O_CLOEXEC));
+            d.vramUsed.reset(::open((device + "/mem_info_vram_used").c_str(), O_RDONLY | O_CLOEXEC));
+            d.vramTotal.reset(::open((device + "/mem_info_vram_total").c_str(), O_RDONLY | O_CLOEXEC));
         }
     }
     ::closedir(dir);
@@ -217,6 +228,7 @@ void GpuMonitor::setNvmlEnabled(bool enabled)
         return;
     }
     nvml->shutdown = shutdown;
+    resolve(nvml->memoryInfo, "nvmlDeviceGetMemoryInfo");
     resolve(nvml->encoderUtilization, "nvmlDeviceGetEncoderUtilization");
     resolve(nvml->decoderUtilization, "nvmlDeviceGetDecoderUtilization");
     resolve(nvml->graphicsProcesses, "nvmlDeviceGetGraphicsRunningProcesses_v3");
@@ -238,6 +250,7 @@ void GpuMonitor::setNvmlEnabled(bool enabled)
                 slot.erase(0, 4);
             std::transform(slot.begin(), slot.end(), slot.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
             gpu.runtimeStatus.reset(::open(("/sys/bus/pci/devices/" + slot + "/power/runtime_status").c_str(), O_RDONLY | O_CLOEXEC));
+            gpu.slot = std::move(slot);
         }
         nvml->gpus.push_back(std::move(gpu));
     }
@@ -375,6 +388,11 @@ void GpuMonitor::sampleNvml(bool memory)
             gpu.busy = std::max(gpu.busy, static_cast<float>(value));
         if (nvml_->decoderUtilization && nvml_->decoderUtilization(gpu.handle, &value, &period) == kNvmlSuccess)
             gpu.busy = std::max(gpu.busy, static_cast<float>(value));
+        NvmlMemory memoryInfo{};
+        if (nvml_->memoryInfo && nvml_->memoryInfo(gpu.handle, &memoryInfo) == kNvmlSuccess) {
+            gpu.memoryUsed = memoryInfo.used;
+            gpu.memoryTotal = memoryInfo.total;
+        }
 
         if (gpu.busy == 0) {
             // Nothing ran: skip the per-process query (~1.5 ms) and restart its window from now.
@@ -465,19 +483,25 @@ void GpuMonitor::end()
     for (const auto &[device, engine, percent] : engineTotals)
         devices_[device].engineBusy = std::max(devices_[device].engineBusy, std::min(percent, 100.0f));
 
+    deviceUsage_.resize(devices_.size() + (nvml_ ? nvml_->gpus.size() : 0));
     total_ = !devices_.empty() || nvidiaPresent_ ? 0.0f : -1.0f;
-    for (Device &device : devices_) {
-        float busy = device.engineBusy;
-        char text[16];
-        const ssize_t n = device.busy ? procfs::reread(device.busy.get(), text, sizeof text) : 0;
-        unsigned int hardware = 0;
-        if (n > 0 && std::from_chars(text, text + n, hardware).ec == std::errc{})
-            busy = static_cast<float>(hardware);
-        total_ = std::max(total_, busy);
+    for (size_t i = 0; i < devices_.size(); ++i) {
+        const Device &device = devices_[i];
+        GpuSample &usage = deviceUsage_[i];
+        usage.slot = device.pdev;
+        uint64_t value = 0;
+        usage.busy = procfs::rereadNumber(device.busy.get(), value) ? static_cast<float>(value) : device.engineBusy;
+        if (!procfs::rereadNumber(device.vramUsed.get(), usage.memoryUsed)
+            || !procfs::rereadNumber(device.vramTotal.get(), usage.memoryTotal))
+            usage.memoryUsed = usage.memoryTotal = 0;
+        total_ = std::max(total_, usage.busy);
     }
     if (nvml_) {
-        for (const Nvml::Gpu &gpu : nvml_->gpus)
+        for (size_t i = 0; i < nvml_->gpus.size(); ++i) {
+            const Nvml::Gpu &gpu = nvml_->gpus[i];
+            deviceUsage_[devices_.size() + i] = {gpu.slot, gpu.busy, gpu.memoryUsed, gpu.memoryTotal};
             total_ = std::max(total_, gpu.busy);
+        }
     }
 }
 

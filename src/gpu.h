@@ -6,6 +6,7 @@
 //    descriptors that point at /dev/dri nodes.
 
 #include "procfs.h"
+#include "snapshot.h"
 
 #include <sys/types.h>
 
@@ -53,10 +54,15 @@ public:
     const std::vector<Usage> &usage() const { return usage_; } // ascending pid, valid after end()
     float total() const { return total_; }                     // busiest device; negative without a GPU
 
+    // DRM devices, then NVML's while it is loaded; valid after end().
+    const std::vector<GpuSample> &devices() const { return deviceUsage_; }
+
 private:
     struct Device {
         std::string pdev;   // PCI slot, as in "drm-pdev"
         procfs::Fd busy;    // amdgpu's gpu_busy_percent
+        procfs::Fd vramUsed; // amdgpu's mem_info_vram_used and mem_info_vram_total
+        procfs::Fd vramTotal;
         float engineBusy = 0;
     };
     struct Counter {
@@ -92,6 +98,7 @@ private:
     std::vector<Counter> parsed_;
     std::vector<Sample> samples_;
     std::vector<Usage> usage_;
+    std::vector<GpuSample> deviceUsage_;
     std::unique_ptr<Nvml> nvml_;
     bool nvidiaPresent_ = false;
     bool nvmlFailed_ = false; // not retried every sample

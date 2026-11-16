@@ -106,6 +106,7 @@ struct Collector::Proc {
     uint64_t prevCpuTicks = 0;
     uint64_t rssPages = UINT64_MAX; // statm is re-read only when stat's RSS moves
     uint64_t memory = 0;
+    uint32_t threads = 1;
     uint64_t ioBytes = 0;
     uint64_t ioNs = 0;
     uint64_t prevIoBytes = 0;
@@ -136,6 +137,7 @@ Collector::Collector()
     , stat_(procfs::openAt(AT_FDCWD, "/proc/stat"))
     , meminfo_(procfs::openAt(AT_FDCWD, "/proc/meminfo"))
     , diskstats_(procfs::openAt(AT_FDCWD, "/proc/diskstats"))
+    , netdev_(procfs::openAt(AT_FDCWD, "/proc/net/dev"))
     , dents_(64 * 1024)
     , text_(64 * 1024) // one pread of /proc/stat or /proc/diskstats must not be truncated on large systems
 {
@@ -170,7 +172,13 @@ void Collector::collect(Snapshot &out, const SampleOptions &options, bool baseli
     if (options.kernelThreads != kernelThreads_)
         setKernelThreads(options.kernelThreads);
 
-    sampleTotals(out.totals, rates, seconds);
+    out.baseline = !rates;
+    sampleCpu(out.totals, rates);
+    sampleMemory(out.totals, out.system);
+    sampleDisks(out.totals, out.system, rates, seconds);
+    sampleNetworks(out.system, rates, seconds);
+    if (options.cpuFrequency)
+        sampleCpuFrequency(out.system);
     listPids();
 
     next_.clear();
@@ -216,52 +224,71 @@ void Collector::collect(Snapshot &out, const SampleOptions &options, bool baseli
     lastNs_ = now;
 }
 
-void Collector::sampleTotals(Totals &totals, bool rates, double seconds)
+void Collector::sampleCpu(Totals &totals, bool rates)
 {
-    ssize_t n = procfs::reread(stat_.get(), text_.data(), text_.size());
-    if (n > 0) {
-        std::string_view text(text_.data(), static_cast<size_t>(n));
-        std::string_view line = procfs::nextLine(text);
-        if (line.starts_with("cpu ")) {
-            line.remove_prefix(4);
-            uint64_t v[8] = {}; // user nice system idle iowait irq softirq steal (guest is inside user)
-            for (uint64_t &value : v)
-                procfs::number(line, value);
-            const uint64_t busy = v[0] + v[1] + v[2] + v[5] + v[6] + v[7];
-            const uint64_t total = busy + v[3] + v[4];
-            if (rates && total > cpuTotal_ && busy >= cpuBusy_)
-                totals.cpu = static_cast<float>(static_cast<double>(busy - cpuBusy_) * 100.0 / static_cast<double>(total - cpuTotal_));
-            cpuBusy_ = busy;
-            cpuTotal_ = total;
-        }
-        int cpus = 0;
-        while (!text.empty()) {
-            line = procfs::nextLine(text);
-            if (line.size() < 4 || !line.starts_with("cpu") || line[3] < '0' || line[3] > '9')
+    const ssize_t n = procfs::reread(stat_.get(), text_.data(), text_.size());
+    if (n <= 0)
+        return;
+    std::string_view text(text_.data(), static_cast<size_t>(n));
+    std::string_view line = procfs::nextLine(text);
+    if (line.starts_with("cpu ")) {
+        line.remove_prefix(4);
+        uint64_t v[8] = {}; // user nice system idle iowait irq softirq steal (guest is inside user)
+        for (uint64_t &value : v)
+            procfs::number(line, value);
+        const uint64_t busy = v[0] + v[1] + v[2] + v[5] + v[6] + v[7];
+        const uint64_t total = busy + v[3] + v[4];
+        if (rates && total > cpuTotal_ && busy >= cpuBusy_)
+            totals.cpu = static_cast<float>(static_cast<double>(busy - cpuBusy_) * 100.0 / static_cast<double>(total - cpuTotal_));
+        cpuBusy_ = busy;
+        cpuTotal_ = total;
+    }
+    int cpus = 0;
+    while (!text.empty()) {
+        line = procfs::nextLine(text);
+        if (line.size() < 4 || !line.starts_with("cpu") || line[3] < '0' || line[3] > '9')
+            break;
+        ++cpus;
+    }
+    if (cpus > 0)
+        cpus_ = cpus;
+}
+
+void Collector::sampleMemory(Totals &totals, System &system)
+{
+    const ssize_t n = procfs::reread(meminfo_.get(), text_.data(), text_.size());
+    if (n <= 0)
+        return;
+    // In KiB.
+    uint64_t total = 0, available = 0, buffers = 0, cached = 0, committed = 0, commitLimit = 0, swapTotal = 0, swapFree = 0;
+    const std::pair<std::string_view, uint64_t *> fields[] = {
+        {"MemTotal", &total},         {"MemAvailable", &available},  {"Buffers", &buffers},     {"Cached", &cached},
+        {"Committed_AS", &committed}, {"CommitLimit", &commitLimit}, {"SwapTotal", &swapTotal}, {"SwapFree", &swapFree},
+    };
+    procfs::forEachField(std::string_view(text_.data(), static_cast<size_t>(n)), [&](std::string_view key, std::string_view value) {
+        for (const auto &[name, field] : fields) {
+            if (key == name) {
+                procfs::number(value, *field);
                 break;
-            ++cpus;
+            }
         }
-        if (cpus > 0)
-            cpus_ = cpus;
+    });
+    if (total > 0 && available <= total) {
+        totals.memoryTotal = total * 1024;
+        totals.memory = static_cast<float>(static_cast<double>(total - available) * 100.0 / static_cast<double>(total));
     }
+    system.memoryAvailable = available * 1024;
+    system.memoryCached = (buffers + cached) * 1024;
+    system.committed = committed * 1024;
+    system.commitLimit = commitLimit * 1024;
+    system.swapTotal = swapTotal * 1024;
+    system.swapFree = swapFree * 1024;
+}
 
-    n = procfs::reread(meminfo_.get(), text_.data(), text_.size());
-    if (n > 0) {
-        uint64_t total = 0, available = 0;
-        procfs::forEachField(std::string_view(text_.data(), static_cast<size_t>(n)), [&](std::string_view key, std::string_view value) {
-            if (key == "MemTotal")
-                procfs::number(value, total);
-            else if (key == "MemAvailable")
-                procfs::number(value, available);
-        });
-        if (total > 0 && available <= total) {
-            totals.memoryTotal = total * 1024;
-            totals.memory = static_cast<float>(static_cast<double>(total - available) * 100.0 / static_cast<double>(total));
-        }
-    }
-
-    // Busiest physical disk: share of wall time with I/O in flight (field 13 of /proc/diskstats).
-    n = procfs::reread(diskstats_.get(), text_.data(), text_.size());
+// Physical disks: share of wall time with I/O in flight (field 13 of /proc/diskstats) and throughput.
+void Collector::sampleDisks(Totals &totals, System &system, bool rates, double seconds)
+{
+    const ssize_t n = procfs::reread(diskstats_.get(), text_.data(), text_.size());
     for (std::string_view text(text_.data(), n > 0 ? static_cast<size_t>(n) : 0); !text.empty();) {
         std::string_view line = procfs::nextLine(text);
         unsigned major, minor;
@@ -270,6 +297,7 @@ void Collector::sampleTotals(Totals &totals, bool rates, double seconds)
         procfs::skipBlanks(line);
         const std::string_view name = line.substr(0, line.find(' '));
         line.remove_prefix(name.size());
+        // reads, merged, sectors read, ms reading, writes, merged, sectors written, ms writing, in flight, ms doing I/O
         uint64_t f[10] = {};
         bool ok = true;
         for (uint64_t &value : f)
@@ -278,17 +306,93 @@ void Collector::sampleTotals(Totals &totals, bool rates, double seconds)
             continue;
         auto disk = std::find_if(disks_.begin(), disks_.end(), [&](const Disk &d) { return d.name == name; });
         if (disk == disks_.end()) {
-            Disk &d = disks_.emplace_back();
-            d.name = name;
-            d.physical = ::access(("/sys/block/" + d.name + "/device").c_str(), F_OK) == 0;
-            d.ioMs = f[9];
-            continue;
+            disk = disks_.emplace(disks_.end());
+            disk->name = name;
+            disk->physical = ::access(("/sys/block/" + disk->name + "/device").c_str(), F_OK) == 0;
+        } else if (disk->physical && rates) {
+            DiskSample &sample = system.disks.emplace_back();
+            sample.name = disk->name;
+            if (f[9] >= disk->ioMs)
+                sample.active = std::min(100.0f, static_cast<float>(static_cast<double>(f[9] - disk->ioMs) / (seconds * 10.0)));
+            // Sectors are 512 bytes, whatever the device's own sector size.
+            if (f[2] >= disk->sectorsRead)
+                sample.readRate = static_cast<double>(f[2] - disk->sectorsRead) * 512.0 / seconds;
+            if (f[6] >= disk->sectorsWritten)
+                sample.writeRate = static_cast<double>(f[6] - disk->sectorsWritten) * 512.0 / seconds;
+            totals.disk = std::max(totals.disk, sample.active);
         }
-        if (disk->physical && rates && f[9] >= disk->ioMs)
-            totals.disk = std::max(totals.disk,
-                                   std::min(100.0f, static_cast<float>(static_cast<double>(f[9] - disk->ioMs) / (seconds * 10.0))));
         disk->ioMs = f[9];
+        disk->sectorsRead = f[2];
+        disk->sectorsWritten = f[6];
     }
+}
+
+// Physical network interfaces (virtual ones, such as VPN tunnels and bridges, carry the same
+// traffic again).
+void Collector::sampleNetworks(System &system, bool rates, double seconds)
+{
+    const ssize_t n = procfs::reread(netdev_.get(), text_.data(), text_.size());
+    std::string_view text(text_.data(), n > 0 ? static_cast<size_t>(n) : 0);
+    procfs::nextLine(text); // two header lines
+    procfs::nextLine(text);
+    while (!text.empty()) {
+        std::string_view line = procfs::nextLine(text);
+        const size_t colon = line.find(':');
+        if (colon == std::string_view::npos)
+            continue;
+        std::string_view name = line.substr(0, colon);
+        procfs::skipBlanks(name);
+        line.remove_prefix(colon + 1);
+        // Receive: bytes packets errs drop fifo frame compressed multicast; transmit: bytes ...
+        uint64_t f[9] = {};
+        bool ok = true;
+        for (uint64_t &value : f)
+            ok = ok && procfs::number(line, value);
+        if (!ok)
+            continue;
+        auto it = std::find_if(interfaces_.begin(), interfaces_.end(), [&](const Interface &i) { return i.name == name; });
+        if (it == interfaces_.end()) {
+            it = interfaces_.emplace(interfaces_.end());
+            it->name = name;
+            it->physical = ::access(("/sys/class/net/" + it->name + "/device").c_str(), F_OK) == 0;
+        } else if (it->physical && rates) {
+            NetworkSample &sample = system.networks.emplace_back();
+            sample.name = it->name;
+            if (f[0] >= it->received)
+                sample.receiveRate = static_cast<double>(f[0] - it->received) / seconds;
+            if (f[8] >= it->sent)
+                sample.sendRate = static_cast<double>(f[8] - it->sent) / seconds;
+        }
+        it->received = f[0];
+        it->sent = f[8];
+    }
+}
+
+void Collector::sampleCpuFrequency(System &system)
+{
+    if (!cpuFrequencyOpened_) {
+        cpuFrequencyOpened_ = true;
+        if (DIR *dir = ::opendir("/sys/devices/system/cpu")) {
+            while (const dirent *entry = ::readdir(dir)) {
+                const std::string_view name = entry->d_name;
+                if (name.size() > 3 && name.starts_with("cpu") && name[3] >= '0' && name[3] <= '9') {
+                    const std::string path = "/sys/devices/system/cpu/" + std::string(name) + "/cpufreq/scaling_cur_freq";
+                    if (const int fd = procfs::openAt(AT_FDCWD, path.c_str()); fd >= 0)
+                        cpuFrequency_.emplace_back(fd);
+                }
+            }
+            ::closedir(dir);
+        }
+    }
+    uint64_t sum = 0;
+    unsigned count = 0;
+    for (const procfs::Fd &fd : cpuFrequency_) {
+        if (uint64_t kHz = 0; procfs::rereadNumber(fd.get(), kHz)) {
+            sum += kHz;
+            ++count;
+        }
+    }
+    system.cpuFrequency = count ? static_cast<float>(static_cast<double>(sum) / count / 1000.0) : 0.0f;
 }
 
 void Collector::listPids()
@@ -385,6 +489,7 @@ void Collector::applyStat(Proc &p, const procfs::Stat &stat)
     p.state = stat.state;
     p.ppid = stat.ppid;
     p.cpuTicks = stat.utime + stat.stime;
+    p.threads = stat.threads;
     if (stat.comm != p.comm) {
         if (p.kernelThread) {
             p.name = stat.comm; // kworkers append their current workqueue
@@ -717,6 +822,7 @@ void Collector::emit(Snapshot &out, bool rates, double seconds, bool gpuEnabled)
         if (p.kernelThread && !kernelThreads_)
             continue;
         ProcessSample &s = out.processes.emplace_back();
+        out.system.threads += p.threads;
         s.pid = p.pid;
         s.uid = p.uid;
         s.startTime = p.startTime;
@@ -761,7 +867,11 @@ void Collector::emit(Snapshot &out, bool rates, double seconds, bool gpuEnabled)
     }
     apps_.takeNew(out.groups);
     out.users.swap(newUsers_); // out.users was empty, so newUsers_ is now
+    out.system.processes = static_cast<uint32_t>(out.processes.size());
     out.totals.gpu = gpuEnabled ? gpu_.total() : -1.0f;
+    out.system.gpusSampled = gpuEnabled;
+    if (gpuEnabled)
+        out.system.gpus = gpu_.devices(); // reuses the recycled snapshot's capacity
     out.helperActive = helper_.active();
 }
 
