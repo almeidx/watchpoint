@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.1-alpha.4] - 2026-11-17
+
+- fix: attribute apps whose desktop entries duplicate one command
+
 ## [0.1.1-alpha.3] - 2026-11-16
 
 - feat: add Performance tab with resource graphs
