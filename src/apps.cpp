@@ -505,14 +505,27 @@ const AppRegistry::AppIndex &AppRegistry::appIndex()
             const std::string_view program = paths::baseName(args[first]);
             if (program.empty() || std::find(kIndirectPrograms.begin(), kIndirectPrograms.end(), program) != kIndirectPrograms.end())
                 continue;
-            const auto arguments = static_cast<uint32_t>(std::count_if(args.begin() + static_cast<ptrdiff_t>(first) + 1, args.end(),
-                                                                       [](const std::string &arg) { return !isFieldCode(arg); }));
+            uint32_t arguments = 0;
+            std::string command = args[first];
+            for (size_t i = first + 1; i < args.size(); ++i) {
+                if (!isFieldCode(args[i])) {
+                    ++arguments;
+                    command += '\0';
+                    command += args[i];
+                }
+            }
             const auto [it, inserted] = index.byProgram.try_emplace(std::string(program));
             AppIndex::Program &entry = it->second;
-            if (inserted || arguments < entry.arguments)
-                entry = {id, arguments, false};
-            else if (arguments == entry.arguments && entry.id != id)
-                entry.ambiguous = true;
+            if (inserted || arguments < entry.arguments) {
+                entry = {id, std::move(command), arguments, false};
+            } else if (arguments == entry.arguments && entry.id != id) {
+                // Entries running the same command are duplicates of one application (e.g. one
+                // installed by the app and one by the user): the smallest id, as readdir order varies.
+                if (command != entry.command)
+                    entry.ambiguous = true;
+                else if (id < entry.id)
+                    entry.id = id;
+            }
         }
         ::closedir(listing);
     }

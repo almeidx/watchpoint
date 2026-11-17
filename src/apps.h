@@ -65,8 +65,9 @@ private:
     struct AppIndex {
         struct Program {
             std::string id;
+            std::string command;    // Exec without field codes, arguments separated by '\0'
             uint32_t arguments = 0; // in Exec, besides field codes: the plainest entry wins
-            bool ambiguous = false; // another entry is as plain: attributed to neither
+            bool ambiguous = false; // another entry is as plain but runs another command: attributed to neither
         };
         std::unordered_map<std::string, Program> byProgram;     // "trayscale" -> dev.deedles.Trayscale
         std::unordered_map<std::string, std::string> bySuffix; // "ghostty" -> com.mitchellh.ghostty; "": ambiguous
