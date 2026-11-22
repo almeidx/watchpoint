@@ -151,11 +151,13 @@ struct Stat {
 bool parseStat(std::string_view text, Stat &out);
 // /proc/<pid>/stat of `pid`, read through `procDir`; `out.comm` points into `buf`.
 bool readStat(int procDir, pid_t pid, char *buf, size_t cap, Stat &out);
-bool parseStatm(std::string_view text, uint64_t &residentPages, uint64_t &sharedPages);
 // The cgroup v2 path ("0::<path>" line), or empty.
 std::string_view cgroupPath(std::string_view text);
 // Real uid from /proc/<pid>/status.
 bool parseStatusUid(std::string_view text, uid_t &uid);
+// Private memory from /proc/<pid>/status: resident anonymous pages (RssAnon) and those swapped out
+// (VmSwap). False for a process without an address space, which has neither line.
+bool parseStatusMemory(std::string_view text, uint64_t &anonKiB, uint64_t &swapKiB);
 // /proc/<pid>/io: bytes read plus bytes written at the block layer. rchar/wchar are not taken: they
 // count every read()/write() (pipes, sockets, ttys) rather than disk traffic.
 bool parseIoBytes(std::string_view text, uint64_t &bytes);

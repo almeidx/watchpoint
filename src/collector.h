@@ -36,6 +36,7 @@ private:
         uint64_t sectorsRead = 0;
         uint64_t sectorsWritten = 0;
         bool physical = false;
+        std::string mmStat; // zram devices: path of their mm_stat
     };
     struct Interface {
         std::string name;
@@ -105,7 +106,6 @@ private:
     uint64_t cpuTotal_ = 0;
     int cpus_ = 1;
     uint64_t nsPerTick_ = 10'000'000;
-    uint64_t pageSize_ = 4096;
     uint64_t lastNs_ = 0;
     uint64_t nowNs_ = 0;
     uint32_t tick_ = 0;

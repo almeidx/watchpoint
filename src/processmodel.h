@@ -81,6 +81,7 @@ private:
         float cpu = 0;
         float gpu = 0;
         uint64_t memory = 0;
+        uint64_t swap = 0; // the part of `memory` swapped out
         uint64_t gpuMemory = 0;
         double disk = 0; // bytes per second
         bool diskKnown = false;

@@ -77,6 +77,17 @@ std::optional<uint32_t> steamAppId(std::string_view argv)
     return launch ? id : std::nullopt;
 }
 
+// RAM held by a zram device: the third figure of its mm_stat (orig_data_size compr_data_size
+// mem_used_total ...). Opened anew each time, as a device may be removed and added again.
+uint64_t zramMemory(const char *mmStat)
+{
+    char buf[128];
+    const ssize_t n = procfs::readFile(AT_FDCWD, mmStat, buf, sizeof buf);
+    std::string_view text(buf, n > 0 ? static_cast<size_t>(n) : 0);
+    uint64_t original, compressed, used;
+    return procfs::number(text, original) && procfs::number(text, compressed) && procfs::number(text, used) ? used : 0;
+}
+
 } // namespace
 
 struct Collector::Proc {
@@ -100,12 +111,15 @@ struct Collector::Proc {
     bool ioFresh = false;     // ...taken during this sample
     bool prevIoValid = false; // prevIoBytes/prevIoNs hold the reading the next rate starts from
     procfs::Fd statFd;
-    procfs::Fd statmFd;
+    procfs::Fd statusFd;
     procfs::Fd ioFd;
     uint64_t cpuTicks = 0;
     uint64_t prevCpuTicks = 0;
-    uint64_t rssPages = UINT64_MAX; // statm is re-read only when stat's RSS moves
+    // status is re-read when stat's RSS moves, as swapping does to it, or when a process holding
+    // swap ran: freeing what is swapped out leaves the RSS alone.
+    uint64_t rssPages = UINT64_MAX;
     uint64_t memory = 0;
+    uint64_t swap = 0; // the part of `memory` swapped out
     uint32_t threads = 1;
     uint64_t ioBytes = 0;
     uint64_t ioNs = 0;
@@ -143,8 +157,6 @@ Collector::Collector()
 {
     if (const long ticks = ::sysconf(_SC_CLK_TCK); ticks > 0)
         nsPerTick_ = 1'000'000'000 / static_cast<uint64_t>(ticks);
-    if (const long page = ::sysconf(_SC_PAGESIZE); page > 0)
-        pageSize_ = static_cast<uint64_t>(page);
     raiseDescriptorLimit();
     helper_.start();
 }
@@ -260,10 +272,11 @@ void Collector::sampleMemory(Totals &totals, System &system)
     if (n <= 0)
         return;
     // In KiB.
-    uint64_t total = 0, available = 0, buffers = 0, cached = 0, committed = 0, commitLimit = 0, swapTotal = 0, swapFree = 0;
+    uint64_t total = 0, available = 0, buffers = 0, cached = 0, committed = 0, commitLimit = 0, swapTotal = 0, swapFree = 0, zswap = 0;
     const std::pair<std::string_view, uint64_t *> fields[] = {
-        {"MemTotal", &total},         {"MemAvailable", &available},  {"Buffers", &buffers},     {"Cached", &cached},
-        {"Committed_AS", &committed}, {"CommitLimit", &commitLimit}, {"SwapTotal", &swapTotal}, {"SwapFree", &swapFree},
+        {"MemTotal", &total},      {"MemAvailable", &available}, {"Buffers", &buffers},
+        {"Cached", &cached},       {"Committed_AS", &committed}, {"CommitLimit", &commitLimit},
+        {"SwapTotal", &swapTotal}, {"SwapFree", &swapFree},      {"Zswap", &zswap},
     };
     procfs::forEachField(std::string_view(text_.data(), static_cast<size_t>(n)), [&](std::string_view key, std::string_view value) {
         for (const auto &[name, field] : fields) {
@@ -283,9 +296,11 @@ void Collector::sampleMemory(Totals &totals, System &system)
     system.commitLimit = commitLimit * 1024;
     system.swapTotal = swapTotal * 1024;
     system.swapFree = swapFree * 1024;
+    system.zswap = zswap * 1024;
 }
 
 // Physical disks: share of wall time with I/O in flight (field 13 of /proc/diskstats) and throughput.
+// zram devices, which are listed here too, report the RAM they hold.
 void Collector::sampleDisks(Totals &totals, System &system, bool rates, double seconds)
 {
     const ssize_t n = procfs::reread(diskstats_.get(), text_.data(), text_.size());
@@ -309,6 +324,8 @@ void Collector::sampleDisks(Totals &totals, System &system, bool rates, double s
             disk = disks_.emplace(disks_.end());
             disk->name = name;
             disk->physical = ::access(("/sys/block/" + disk->name + "/device").c_str(), F_OK) == 0;
+            if (name.starts_with("zram"))
+                disk->mmStat = "/sys/block/" + disk->name + "/mm_stat";
         } else if (disk->physical && rates) {
             DiskSample &sample = system.disks.emplace_back();
             sample.name = disk->name;
@@ -324,6 +341,8 @@ void Collector::sampleDisks(Totals &totals, System &system, bool rates, double s
         disk->ioMs = f[9];
         disk->sectorsRead = f[2];
         disk->sectorsWritten = f[6];
+        if (!disk->mmStat.empty())
+            system.zram += zramMemory(disk->mmStat.c_str());
     }
 }
 
@@ -435,8 +454,8 @@ bool Collector::admit(Proc &p, pid_t pid, bool rates)
         return true;
     }
     char path[48];
-    if (const int statm = procfs::openAt(proc_.get(), procfs::pidPath(path, pid, "statm")); statm >= 0)
-        p.statmFd.reset(statm);
+    if (const int status = procfs::openAt(proc_.get(), procfs::pidPath(path, pid, "status")); status >= 0)
+        p.statusFd.reset(status);
     if (const int io = procfs::openAt(proc_.get(), procfs::pidPath(path, pid, "io")); io >= 0) {
         p.ioFd.reset(io);
         p.io = Proc::Io::Direct;
@@ -503,13 +522,15 @@ void Collector::applyStat(Proc &p, const procfs::Stat &stat)
 
 void Collector::readCounters(Proc &p, const procfs::Stat &stat)
 {
-    if (p.statmFd && stat.rssPages != p.rssPages) {
+    if (p.statusFd && (stat.rssPages != p.rssPages || (p.swap != 0 && p.cpuTicks != p.prevCpuTicks))) {
         p.rssPages = stat.rssPages;
-        char buf[256];
-        const ssize_t n = procfs::reread(p.statmFd.get(), buf, sizeof buf);
-        uint64_t resident, shared;
-        if (n > 0 && procfs::parseStatm(std::string_view(buf, static_cast<size_t>(n)), resident, shared))
-            p.memory = (resident > shared ? resident - shared : 0) * pageSize_;
+        char buf[4096]; // not text_, which `stat` points into
+        const ssize_t n = procfs::reread(p.statusFd.get(), buf, sizeof buf);
+        uint64_t anonKiB, swapKiB;
+        if (n <= 0 || !procfs::parseStatusMemory(std::string_view(buf, static_cast<size_t>(n)), anonKiB, swapKiB))
+            anonKiB = swapKiB = 0; // a zombie has neither
+        p.memory = (anonKiB + swapKiB) * 1024;
+        p.swap = swapKiB * 1024;
     }
     if (p.io == Proc::Io::Direct && ioDue(p))
         readIo(p);
@@ -582,7 +603,7 @@ void Collector::examine(Proc &p)
 {
     char path[48];
     if (p.looks == Proc::Looks::None) {
-        const ssize_t n = procfs::readFile(proc_.get(), procfs::pidPath(path, p.pid, "status"), text_.data(), text_.size());
+        const ssize_t n = procfs::reread(p.statusFd.get(), text_.data(), text_.size());
         if (n > 0)
             procfs::parseStatusUid(std::string_view(text_.data(), static_cast<size_t>(n)), p.uid);
         noteUser(p.uid);
@@ -830,6 +851,7 @@ void Collector::emit(Snapshot &out, bool rates, double seconds, bool gpuEnabled)
         s.section = p.section;
         s.state = p.state;
         s.memory = p.memory;
+        s.swap = p.swap;
         const bool deltas = rates && p.hasPrev;
         if (deltas && p.cpuTicks >= p.prevCpuTicks)
             s.cpu = static_cast<float>(static_cast<double>(p.cpuTicks - p.prevCpuTicks) * cpuScale);

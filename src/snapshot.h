@@ -52,7 +52,8 @@ struct ProcessSample {
     char state = 'R';
     float cpu = 0;           // percent of the whole machine
     float gpu = 0;           // percent of the busiest GPU engine
-    uint64_t memory = 0;     // private resident bytes
+    uint64_t memory = 0;     // private bytes, resident or swapped out
+    uint64_t swap = 0;       // the part of `memory` swapped out
     uint64_t gpuMemory = 0;  // dedicated GPU memory bytes
     double diskRate = -1;    // bytes per second; negative when not readable
     int32_t info = -1;       // index into Snapshot::infos when the static info is new or changed
@@ -93,6 +94,8 @@ struct System {
     float cpuFrequency = 0; // MHz, mean over all CPUs; 0 when not sampled or not reported
     uint64_t memoryAvailable = 0;
     uint64_t memoryCached = 0; // page cache and buffers
+    uint64_t zswap = 0;        // RAM holding compressed swap: the zswap pool...
+    uint64_t zram = 0;         // ...and all zram devices
     uint64_t committed = 0;
     uint64_t commitLimit = 0;
     uint64_t swapTotal = 0;
@@ -106,7 +109,7 @@ struct System {
     {
         processes = threads = 0;
         cpuFrequency = 0;
-        memoryAvailable = memoryCached = committed = commitLimit = swapTotal = swapFree = 0;
+        memoryAvailable = memoryCached = zswap = zram = committed = commitLimit = swapTotal = swapFree = 0;
         disks.clear();
         networks.clear();
         gpus.clear();

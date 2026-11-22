@@ -99,12 +99,6 @@ bool readStat(int procDir, pid_t pid, char *buf, size_t cap, Stat &out)
     return n > 0 && parseStat(std::string_view(buf, static_cast<size_t>(n)), out);
 }
 
-bool parseStatm(std::string_view text, uint64_t &residentPages, uint64_t &sharedPages)
-{
-    uint64_t size;
-    return number(text, size) && number(text, residentPages) && number(text, sharedPages);
-}
-
 std::string_view cgroupPath(std::string_view text)
 {
     while (!text.empty()) {
@@ -125,6 +119,17 @@ bool parseStatusUid(std::string_view text, uid_t &uid)
         }
     }
     return false;
+}
+
+bool parseStatusMemory(std::string_view text, uint64_t &anonKiB, uint64_t &swapKiB)
+{
+    int found = 0;
+    forEachField(text, [&](std::string_view key, std::string_view value) {
+        uint64_t *dst = key == "RssAnon" ? &anonKiB : key == "VmSwap" ? &swapKiB : nullptr;
+        if (dst && number(value, *dst))
+            ++found;
+    });
+    return found == 2;
 }
 
 bool parseIoBytes(std::string_view text, uint64_t &bytes)

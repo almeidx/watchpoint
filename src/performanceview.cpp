@@ -414,9 +414,10 @@ void PerformanceView::build(Resource &r)
         page.addGraph(color, tr("Memory usage"))->setSeries(&r.series[0]);
         r.tile->setGraph(&r.series[0], nullptr, 100);
         r.values = {page.addValue(tr("In use"), 0, 0), page.addValue(tr("Available"), 0, 1), page.addValue(tr("Committed"), 1, 0),
-                    page.addValue(tr("Cached"), 1, 1), page.addValue(tr("Swap"), 2, 0)};
+                    page.addValue(tr("Cached"), 1, 1), page.addValue(tr("Swap"), 2, 0),      page.addValue(tr("Compressed"), 2, 1)};
         r.values[2]->setToolTip(tr("Memory promised to processes, and the kernel's commit limit. Linux overcommits: the first may "
                                    "exceed the second unless vm.overcommit_memory is 2."));
+        r.values[5]->setToolTip(tr("RAM holding compressed swap (zram and zswap). It is part of the memory in use."));
         break;
     case Kind::Disk:
         page.addGraph(color, tr("Active time"))->setSeries(&r.series[0]);
@@ -714,6 +715,7 @@ void PerformanceView::refreshPage(Resource &r, int ordinal)
                                  ? tr("None")
                                  : u"%1 / %2"_s.arg(units::bytes(static_cast<double>(system_.swapTotal - system_.swapFree)),
                                                     units::bytes(static_cast<double>(system_.swapTotal))));
+        r.values[5]->setText(units::bytes(static_cast<double>(system_.zswap + system_.zram)));
         break;
     }
     case Kind::Disk: {

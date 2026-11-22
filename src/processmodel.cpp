@@ -75,7 +75,7 @@ constexpr ColumnInfo kColumns[] = {
      .widthSample = [] { return percent(100.0); },
      .grouped = {.sorted = true}},
     {.title = QT_TRANSLATE_NOOP("wp::ProcessModel", "Memory"),
-     .toolTip = QT_TRANSLATE_NOOP("wp::ProcessModel", "Private resident memory (header: memory in use)"),
+     .toolTip = QT_TRANSLATE_NOOP("wp::ProcessModel", "Private memory, in RAM or swapped out (header: RAM in use)"),
      .numeric = true,
      .metric = true,
      .total = &Totals::memory,
@@ -180,7 +180,13 @@ void ProcessModel::apply(const Snapshot &snapshot)
         row->uid = sample.uid;
         row->section = sample.section;
         row->state = sample.state;
-        row->metrics = {sample.cpu, sample.gpu, sample.memory, sample.gpuMemory, std::max(sample.diskRate, 0.0), sample.diskRate >= 0};
+        row->metrics = {.cpu = sample.cpu,
+                        .gpu = sample.gpu,
+                        .memory = sample.memory,
+                        .swap = sample.swap,
+                        .gpuMemory = sample.gpuMemory,
+                        .disk = std::max(sample.diskRate, 0.0),
+                        .diskKnown = sample.diskRate >= 0};
         if (sample.info >= 0) {
             const ProcessInfo &info = snapshot.infos[static_cast<size_t>(sample.info)];
             row->name = QString::fromStdString(info.name);
@@ -427,6 +433,7 @@ void ProcessModel::layOutGroups()
             sum.cpu += member->metrics.cpu;
             sum.gpu += member->metrics.gpu;
             sum.memory += member->metrics.memory;
+            sum.swap += member->metrics.swap;
             sum.gpuMemory += member->metrics.gpuMemory;
             if (member->metrics.diskKnown) {
                 sum.disk += member->metrics.disk;
@@ -754,6 +761,9 @@ QVariant ProcessModel::data(const QModelIndex &index, int role) const
     case Qt::ToolTipRole: {
         if (column == Disk && !entry.metrics.diskKnown)
             return tr("Not readable without watchpoint-helper");
+        if (column == Memory)
+            return tr("In RAM: %1\nSwapped out: %2")
+                .arg(bytes(static_cast<double>(entry.metrics.memory - entry.metrics.swap)), bytes(static_cast<double>(entry.metrics.swap)));
         if (column != Name)
             return {};
         QString text = entry.name;
