@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.25)
 # Release version (semver, may carry a -alpha.N/-beta.N/-rc.N suffix). Bumped by
 # .github/scripts/bump-version.sh together with packaging/; project() only takes the numeric part.
-set(WATCHPOINT_VERSION 0.1.1-alpha.4)
+set(WATCHPOINT_VERSION 0.1.1-alpha.5)
 string(REGEX MATCH "^[0-9]+\\.[0-9]+\\.[0-9]+" WATCHPOINT_VERSION_NUMERIC "${WATCHPOINT_VERSION}")
 project(watchpoint VERSION ${WATCHPOINT_VERSION_NUMERIC} DESCRIPTION "Task manager for Linux" LANGUAGES CXX)
 
