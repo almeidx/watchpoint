@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.1.1-alpha.5] - 2026-11-23
+
+- fix: count swapped-out memory per process and show compressed RAM
+
 ## [0.1.1-alpha.4] - 2026-11-17
 
 - fix: attribute apps whose desktop entries duplicate one command
