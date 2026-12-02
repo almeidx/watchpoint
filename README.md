@@ -16,12 +16,30 @@ Fast, native task manager for Linux, modelled on the Windows Task Manager.
 
 ## Install
 
-[Releases](https://github.com/almeidx/watchpoint/releases) have packages for Arch Linux and Fedora:
+On Arch Linux and Fedora, Watchpoint comes from a package repository and updates with the rest of the system.
 
 ```sh
-sudo pacman -U watchpoint-*-x86_64.pkg.tar.zst # Arch
-sudo dnf install ./watchpoint-*.x86_64.rpm     # Fedora
+# Arch
+curl -fsSL https://pkgs.almeidx.dev/key.asc | sudo pacman-key --add -
+sudo pacman-key --lsign-key E24E5216F8F7623055A806469D332CA71800DFB8
+printf '\n[almeidx]\nServer = https://pkgs.almeidx.dev/arch/$arch\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Sy watchpoint
 ```
+
+```sh
+# Fedora
+sudo tee /etc/yum.repos.d/almeidx.repo << 'EOF'
+[almeidx]
+name=almeidx
+baseurl=https://pkgs.almeidx.dev/fedora/$releasever/$basearch
+gpgcheck=1
+repo_gpgcheck=1
+gpgkey=https://pkgs.almeidx.dev/key.asc
+EOF
+sudo dnf install watchpoint
+```
+
+The Fedora package is built for the current Fedora release only.
 
 ## Build from source
 
