@@ -2,6 +2,41 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.0] - 2026-12-07
+
+- docs: skip the package repository on a Fedora release without packages yet
+- ci: remove the manual package repository publish
+- feat: publish the packages to a signed package repository
+- fix: count swapped-out memory per process and show compressed RAM
+- fix: attribute apps whose desktop entries duplicate one command
+- feat: add Performance tab with resource graphs
+- refactor: untangle /proc access, sampling options and column definitions
+- chore: add url to PKGBUILD
+- feat: add Services tab to control systemd services
+- chore: improve README
+- fix(release): handle any changelog header length
+- feat(release): add preminor and premajor bumps
+- fix(release): refuse prerelease bumps that would downgrade
+- fix(release): include prerelease changes in stable release notes
+- fix: group apps launched by program name with their desktop entry
+- chore: add clang-tidy, fix its findings and check it in CI
+- style: format with clang-format and check it in CI
+- refactor: share realPath and baseName in src/paths.h
+- perf: bound the app unit cache without regrouping running apps
+- perf: only visit groups with running processes on each refresh
+- fix: rpm Source URL and source directory for pre-releases
+- fix: don't let watchpoint-helper inherit the GUI's file descriptors
+- fix: read /proc/stat and /proc/diskstats whole on large systems
+- fix: show processes that take over a hidden kernel thread's pid
+- fix: prevent layout shift when sorting columns in the header
+- feat: add processes tab
+- fix: stale source-build installs, hicolor dependency and release flow
+- feat: add custom icon
+- fix: attribute apps launched from a launcher running as an app unit
+- feat: add ci/cd
+- chore: add rpm packaging
+- first commit
+
 ## [0.1.1-alpha.5] - 2026-11-23
 
 - fix: count swapped-out memory per process and show compressed RAM
