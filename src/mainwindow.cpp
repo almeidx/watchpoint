@@ -10,6 +10,7 @@
 #include <QAction>
 #include <QActionGroup>
 #include <QCloseEvent>
+#include <QCoreApplication>
 #include <QDesktopServices>
 #include <QFileInfo>
 #include <QHeaderView>
@@ -217,6 +218,7 @@ void MainWindow::createToolBar()
     columns_ = columns->menuAction();
     connect(columns, &QMenu::aboutToShow, this, [this, columns] { populateColumnMenu(columns); });
     menu->addSeparator();
+    menu->addAction(QIcon::fromTheme(u"help-about"_s), tr("About Watchpoint"), this, &MainWindow::showAbout);
     QAction *quit = menu->addAction(QIcon::fromTheme(u"application-exit"_s), tr("Quit"), QKeySequence::Quit, this, &QWidget::close);
     addAction(quit);
 
@@ -460,6 +462,14 @@ void MainWindow::openFileLocation()
     }
     const QString file = QString::fromLocal8Bit(path.data(), static_cast<qsizetype>(path.size()));
     QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath()));
+}
+
+void MainWindow::showAbout()
+{
+    const QString url = u"https://github.com/almeidx/watchpoint"_s;
+    QMessageBox::about(this, tr("About Watchpoint"),
+                       tr("<h3>Watchpoint</h3><p>Version %1</p>").arg(QCoreApplication::applicationVersion())
+                           + u"<p><a href=\"%1\">%1</a></p>"_s.arg(url));
 }
 
 void MainWindow::showContextMenu(const QPoint &pos)
