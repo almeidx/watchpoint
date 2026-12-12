@@ -60,6 +60,7 @@ private:
     void sendSignal(int signal);
     void toggleSuspend();
     void openFileLocation();
+    void showAbout();
     void controlService(ServiceModel::Action action);
     void showContextMenu(const QPoint &pos);
     void populateColumnMenu(QMenu *menu);
