@@ -1,6 +1,6 @@
 Name:           watchpoint
 # Version, Release and the changelog are updated by .github/scripts/bump-version.sh when a release is prepared.
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Fast, native task manager for Linux
 License:        Apache-2.0
@@ -46,6 +46,9 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{name}.desktop
 %{_datadir}/icons/hicolor/*/apps/%{name}.svg
 
 %changelog
+* Sat Dec 12 2026 almeidx - 1.0.1-1
+- Update to 1.0.1
+
 * Mon Dec 07 2026 almeidx - 1.0.0-1
 - Update to 1.0.0
 
