@@ -2,6 +2,12 @@
 
 Fast, native task manager for Linux, modelled on the Windows Task Manager.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screenshot-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/screenshot-light.png">
+  <img src="assets/screenshot-light.png" alt="Watchpoint's Apps tab, with the usage of each running app" width="900">
+</picture>
+
 ## Features
 
 - **Apps** tab: processes grouped by app, split into apps, background and system processes.
@@ -13,6 +19,12 @@ Fast, native task manager for Linux, modelled on the Windows Task Manager.
 - **Search** by name, PID or command line.
 - **Open file location** of a process.
 - Adjustable update speed, selectable columns and optional kernel threads.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/performance-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="assets/performance-light.png">
+  <img src="assets/performance-light.png" alt="Watchpoint's Performance tab, with the CPU history graph" width="960">
+</picture>
 
 ## Install
 
