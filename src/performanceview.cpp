@@ -56,7 +56,9 @@ QString upTime()
     timespec now{};
     ::clock_gettime(CLOCK_BOOTTIME, &now);
     const long long s = now.tv_sec;
-    return u"%1:%2:%3:%4"_s.arg(s / 86400).arg(s / 3600 % 24, 2, 10, u'0').arg(s / 60 % 60, 2, 10, u'0').arg(s % 60, 2, 10, u'0');
+    // A QChar, not u'0': before Qt 6.9 a char16_t fill character makes the call ambiguous.
+    const QChar zero = u'0';
+    return u"%1:%2:%3:%4"_s.arg(s / 86400).arg(s / 3600 % 24, 2, 10, zero).arg(s / 60 % 60, 2, 10, zero).arg(s % 60, 2, 10, zero);
 }
 
 // The smallest 1, 2 or 5 × 10^k (k ≥ 0) at or above `value`.

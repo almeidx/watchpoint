@@ -28,7 +28,8 @@ Fast, native task manager for Linux, modelled on the Windows Task Manager.
 
 ## Install
 
-On Arch Linux and Fedora, Watchpoint comes from a package repository and updates with the rest of the system.
+On Arch Linux, RHEL 10, Debian 13 and Ubuntu 26.04, Watchpoint comes from a package repository and updates with the
+rest of the system.
 
 ```sh
 # Arch
@@ -39,20 +40,29 @@ sudo pacman -Sy watchpoint
 ```
 
 ```sh
-# Fedora
-sudo tee /etc/yum.repos.d/almeidx.repo << 'EOF'
-[almeidx]
+# RHEL 10, AlmaLinux 10, Rocky Linux 10
+sudo tee /etc/yum.repos.d/almeidx-rpm.repo << 'EOF'
+[almeidx-rpm]
 name=almeidx
-baseurl=https://pkgs.almeidx.dev/fedora/$releasever/$basearch
+baseurl=https://pkgs.almeidx.dev/rpm/$basearch
 gpgcheck=1
 repo_gpgcheck=1
 gpgkey=https://pkgs.almeidx.dev/key.asc
-skip_if_unavailable=1
 EOF
 sudo dnf install watchpoint
 ```
 
-The Fedora package is built for the current Fedora release only.
+```sh
+# Debian 13, Ubuntu 26.04
+sudo install -d /etc/apt/keyrings
+sudo curl -fsSL https://pkgs.almeidx.dev/key.asc -o /etc/apt/keyrings/almeidx.asc
+echo "deb [signed-by=/etc/apt/keyrings/almeidx.asc] https://pkgs.almeidx.dev/apt stable main" |
+  sudo tee /etc/apt/sources.list.d/almeidx.list
+sudo apt update && sudo apt install watchpoint
+```
+
+Arch is the main target. The RPM is built on AlmaLinux 10 and the Debian package on Debian 13; they install on newer
+releases and get less testing.
 
 ## Build from source
 
@@ -62,11 +72,18 @@ Requires Qt 6, CMake, Ninja and a C++23 compiler.
 # Arch
 cd packaging && makepkg -sif
 
-# Fedora
-sudo dnf install rpm-build
+# RHEL 10, with the CRB repository enabled
+sudo dnf install rpm-build 'dnf-command(builddep)'
 sudo dnf builddep packaging/watchpoint.spec
 rpmbuild -bb --build-in-place --define "_topdir $PWD/rpmbuild" packaging/watchpoint.spec
 sudo dnf install ./rpmbuild/RPMS/*/watchpoint-[0-9]*.rpm
+
+# Debian 13, Ubuntu 26.04
+sudo apt install cmake ninja-build g++ file dpkg-dev qt6-base-dev
+cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr
+cmake --build build
+(cd build && cpack -G DEB)
+sudo apt install ./build/watchpoint_*.deb
 ```
 
 ## License

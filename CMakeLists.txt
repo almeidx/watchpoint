@@ -78,3 +78,20 @@ install(TARGETS watchpoint RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS watchpoint-helper RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/watchpoint)
 install(FILES data/watchpoint.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 install(DIRECTORY data/icons/hicolor/ DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor)
+
+# The Debian package: cpack -G DEB in a build configured with -DCMAKE_INSTALL_PREFIX=/usr. The Arch and RPM packages
+# are packaging/PKGBUILD and packaging/watchpoint.spec.
+set(CPACK_PACKAGE_CONTACT "almeidx <github@almeidx.dev>")
+# '~' sorts a prerelease before its release, as in the RPM.
+string(REPLACE "-" "~" CPACK_DEBIAN_PACKAGE_VERSION "${WATCHPOINT_VERSION}")
+set(CPACK_DEBIAN_PACKAGE_RELEASE 1)
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_DEBIAN_PACKAGE_HOMEPAGE "https://github.com/almeidx/watchpoint")
+set(CPACK_DEBIAN_PACKAGE_SECTION utils)
+# dpkg-shlibdeps adds the libraries. libcap2-bin is for packaging/deb/postinst.
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "libcap2-bin, hicolor-icon-theme")
+# pkexec, to end processes owned by other users; authentication to start and stop services.
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "pkexec, polkitd")
+set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA "${CMAKE_CURRENT_SOURCE_DIR}/packaging/deb/postinst")
+include(CPack)

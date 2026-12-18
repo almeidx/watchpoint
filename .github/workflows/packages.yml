@@ -44,13 +44,17 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  fedora:
-    name: Fedora
+  # Built on the oldest release it supports: the package installs on newer ones, not on older ones.
+  rpm:
+    name: RPM
     runs-on: ubuntu-latest
-    container: fedora:latest
+    container: almalinux:10
     steps:
+      # The Qt development packages are in CRB.
       - name: Install rpm-build
-        run: dnf -y install rpm-build 'dnf-command(builddep)'
+        run: |
+          dnf -y install rpm-build 'dnf-command(builddep)'
+          dnf config-manager --set-enabled crb
 
       - uses: actions/checkout@v7
         with:
@@ -71,6 +75,40 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: watchpoint-fedora
+          name: watchpoint-rpm
+          path: dist/*
+          if-no-files-found: error
+
+  # Built on the oldest release it supports, like the RPM.
+  deb:
+    name: Debian
+    runs-on: ubuntu-latest
+    container: debian:13
+    steps:
+      # file and dpkg-dev are for CPack, which lists the libraries the binaries link as dependencies.
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates cmake ninja-build g++ file dpkg-dev qt6-base-dev
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Build package
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+          cmake --build build
+          cd build && cpack -G DEB
+
+      - name: Collect package
+        run: |
+          mkdir -p dist
+          cp build/watchpoint_*.deb dist/
+          ls -la dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: watchpoint-deb
           path: dist/*
           if-no-files-found: error
