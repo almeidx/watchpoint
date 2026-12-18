@@ -32,11 +32,8 @@ jobs:
         run: cmake --build build --target watchpoint_autogen
       - name: Run clang-tidy
         run: run-clang-tidy -p build -quiet '/(src|helper)/[^/]*$'
-  # The one check branch protection requires. List every job in `needs`: one left out can fail
-  # without blocking a merge.
   result:
     name: CI
-    # Without always(), a failed dependency skips this job, and a skipped required check passes.
     if: ${{ always() }}
     needs: [packages, lint]
     runs-on: ubuntu-slim
