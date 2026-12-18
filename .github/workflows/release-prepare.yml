@@ -156,6 +156,6 @@ jobs:
           - Updated CHANGELOG.md with changes since the previous tag
 
           ### After Merge
-          When this PR is merged, the release workflow will build the Arch Linux and Fedora packages, tag the merge commit, and create the GitHub Release." \
+          When this PR is merged, the release workflow will build the Arch Linux, RPM and Debian packages, tag the merge commit, and create the GitHub Release." \
             --label release \
             --base main

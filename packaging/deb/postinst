@@ -1,0 +1,4 @@
+#!/bin/sh
+# watchpoint-helper reads other users' /proc/<pid>/io and DRM fdinfo; the GUI itself stays unprivileged.
+set -e
+setcap cap_sys_ptrace,cap_dac_read_search=ep /usr/libexec/watchpoint/watchpoint-helper
