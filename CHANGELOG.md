@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.2] - 2026-12-18
+
+- build: package for RHEL and Debian instead of Fedora (#9)
+- docs: add light and dark screenshots to the README
+
 ## [1.0.1] - 2026-12-12
 
 - feat: show the version in an About dialog (#7)
