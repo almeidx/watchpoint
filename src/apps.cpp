@@ -373,13 +373,13 @@ AppRegistry::UnitGroup AppRegistry::appGroup(std::string_view unit)
     }
     if (result.group == 0 && !name.ids.empty()) {
         // Not named after a registered application's desktop-file id: e.g. a unit named after the
-        // program it runs (KIO starts "app-dolphin@<uuid>.service"), a terminal's per-tab scope, or
+        // program it runs (as KIO does: "app-<program>@<uuid>.service"), a terminal's per-tab scope, or
         // the scope a Chromium-based app moves itself into. Its processes join their parent's
         // application when there is one (see Collector); otherwise the installed application whose
-        // id ends in an undotted id candidate ("dolphin" -> org.kde.dolphin; dotted candidates such
-        // as Chromium's default "org.chromium.Chromium" are left to the parent); otherwise the
-        // launcher named in the unit, if that is an installed application ("ghostty" ->
-        // com.mitchellh.ghostty); otherwise a group of their own, named after its first process.
+        // id ends in an undotted id candidate ("app" -> org.example.App; dotted candidates such as
+        // Chromium's default "org.chromium.Chromium" are left to the parent); otherwise the launcher
+        // named in the unit, if that is an installed application; otherwise a group of their own,
+        // named after its first process.
         result.tentative = true;
         for (const std::string &id : name.ids) {
             if (id.contains('.'))

@@ -665,9 +665,8 @@ void Collector::resolve(Proc &p)
         section = Section::Apps;
     } else if (p.cgroupSection != Section::System && parent && parent->userManager && unitPredates(p, p.startTime)) {
         // A detached process that appeared in a running unit: an application started by a launcher
-        // that does not give each app a unit of its own (e.g. Vicinae without a launch prefix, run as
-        // a service or as an application itself, such as from Plasma's autostart). Attributed by its
-        // program.
+        // that does not give each app a unit of its own, itself run as a service or as an application
+        // (e.g. from the desktop's autostart). Attributed by its program.
         char exe[PATH_MAX];
         if (const uint32_t app = apps_.launchedApp(procfs::exePath(proc_.get(), p.pid, exe), p.name)) {
             group = app;
