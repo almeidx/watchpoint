@@ -53,6 +53,7 @@ private:
     struct DesktopEntry {
         std::string name;
         std::string icon;
+        std::string exec;
     };
     struct Group {
         GroupInfo info;
@@ -78,6 +79,8 @@ private:
 
     uint32_t intern(std::string key, GroupInfo info, bool processTree = false);
     UnitGroup appGroup(std::string_view unit);
+    // One group for all entries with the same name and command: an application may install a
+    // duplicate under another id, and have processes in units named after either.
     uint32_t applicationGroup(const std::string &id, const DesktopEntry &entry);
     const DesktopEntry *desktopEntry(const std::string &id);
     // The installed reverse-DNS desktop-file id ending in ".<name>", e.g. "org.example.App".

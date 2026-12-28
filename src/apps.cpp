@@ -423,7 +423,7 @@ AppRegistry::UnitGroup AppRegistry::appGroup(std::string_view unit)
 
 uint32_t AppRegistry::applicationGroup(const std::string &id, const DesktopEntry &entry)
 {
-    std::string key = "a:" + id;
+    std::string key = "a:" + (entry.exec.empty() ? id : entry.name + '\0' + entry.exec);
     if (const auto it = byKey_.find(key); it != byKey_.end())
         return it->second;
     GroupInfo info;
@@ -565,6 +565,8 @@ std::optional<AppRegistry::DesktopEntry> AppRegistry::parseDesktopEntry(std::str
     forEachEntry(text, "Desktop Entry", [&](std::string_view key, std::string_view value) {
         if (key == "Icon") {
             entry.icon = value;
+        } else if (key == "Exec") {
+            entry.exec = value;
         } else if (key == "Name") {
             if (nameRank > nameKeys_.size()) {
                 entry.name = value;
