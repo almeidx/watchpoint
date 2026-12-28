@@ -209,6 +209,17 @@ bool isFieldCode(std::string_view arg)
     return arg.size() == 2 && arg[0] == '%' && arg[1] != '%';
 }
 
+// Index of the program in the arguments of an Exec value, after any "env [NAME=value]...";
+// args.size() when there is none.
+size_t programIndex(const std::vector<std::string> &args)
+{
+    size_t i = 0;
+    if (!args.empty() && paths::baseName(args.front()) == "env") {
+        for (i = 1; i < args.size() && args[i].find('=') != std::string::npos; ++i) {}
+    }
+    return i;
+}
+
 // Programs that run something else: a process named after one of them says nothing about which
 // application it belongs to.
 constexpr std::array<std::string_view, 12> kIndirectPrograms = {
@@ -423,7 +434,7 @@ AppRegistry::UnitGroup AppRegistry::appGroup(std::string_view unit)
 
 uint32_t AppRegistry::applicationGroup(const std::string &id, const DesktopEntry &entry)
 {
-    std::string key = "a:" + (entry.exec.empty() ? id : entry.name + '\0' + entry.exec);
+    std::string key = "a:" + (entry.identity.empty() ? id : entry.identity);
     if (const auto it = byKey_.find(key); it != byKey_.end())
         return it->second;
     GroupInfo info;
@@ -501,11 +512,8 @@ const AppRegistry::AppIndex &AppRegistry::appIndex()
                     it->second.clear(); // several applications end in it
             }
 
-            size_t first = 0;
-            if (!args.empty() && paths::baseName(args.front()) == "env") { // env [NAME=value]... program
-                for (first = 1; first < args.size() && args[first].find('=') != std::string::npos; ++first) {}
-            }
-            if (first >= args.size())
+            const size_t first = programIndex(args);
+            if (first == args.size())
                 continue;
             const std::string_view program = paths::baseName(args[first]);
             if (program.empty() || std::find(kIndirectPrograms.begin(), kIndirectPrograms.end(), program) != kIndirectPrograms.end())
@@ -561,13 +569,16 @@ const AppRegistry::DesktopEntry *AppRegistry::desktopEntry(const std::string &id
 std::optional<AppRegistry::DesktopEntry> AppRegistry::parseDesktopEntry(std::string_view text) const
 {
     DesktopEntry entry;
+    std::string_view plainName;
+    std::string_view exec;
     size_t nameRank = SIZE_MAX; // index into nameKeys_; nameKeys_.size() for the plain Name
     forEachEntry(text, "Desktop Entry", [&](std::string_view key, std::string_view value) {
         if (key == "Icon") {
             entry.icon = value;
         } else if (key == "Exec") {
-            entry.exec = value;
+            exec = value;
         } else if (key == "Name") {
+            plainName = value;
             if (nameRank > nameKeys_.size()) {
                 entry.name = value;
                 nameRank = nameKeys_.size();
@@ -583,6 +594,19 @@ std::optional<AppRegistry::DesktopEntry> AppRegistry::parseDesktopEntry(std::str
     });
     if (entry.name.empty())
         return std::nullopt;
+    const std::vector<std::string> args = execArguments(exec);
+    const size_t program = programIndex(args);
+    if (!plainName.empty() && program < args.size()) {
+        entry.identity = plainName;
+        entry.identity += '\0';
+        entry.identity += paths::baseName(args[program]);
+        for (size_t i = program + 1; i < args.size(); ++i) {
+            if (!args[i].starts_with('-') && !isFieldCode(args[i])) {
+                entry.identity += '\0';
+                entry.identity += args[i];
+            }
+        }
+    }
     return entry;
 }
 

@@ -53,7 +53,9 @@ private:
     struct DesktopEntry {
         std::string name;
         std::string icon;
-        std::string exec;
+        // Untranslated name, program and arguments other than options: the same in every entry of
+        // one application. Empty without a name or a program.
+        std::string identity;
     };
     struct Group {
         GroupInfo info;
@@ -79,8 +81,9 @@ private:
 
     uint32_t intern(std::string key, GroupInfo info, bool processTree = false);
     UnitGroup appGroup(std::string_view unit);
-    // One group for all entries with the same name and command: an application may install a
-    // duplicate under another id, and have processes in units named after either.
+    // One group for all entries with the same identity: an application may install a duplicate
+    // under another id, and have processes in units named after either. The user's copy of one of
+    // them may add options.
     uint32_t applicationGroup(const std::string &id, const DesktopEntry &entry);
     const DesktopEntry *desktopEntry(const std::string &id);
     // The installed reverse-DNS desktop-file id ending in ".<name>", e.g. "org.example.App".
