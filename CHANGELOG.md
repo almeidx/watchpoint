@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.3] - 2026-12-28
+
+- fix: match duplicate desktop entries whose options or translations differ
+- fix: group processes of duplicate desktop entries as one application
+- docs: keep specific applications out of the grouping comments
+- fix: group an app's helpers with it when another app launched it
+
 ## [1.0.2] - 2026-12-18
 
 - build: package for RHEL and Debian instead of Fedora (#9)
