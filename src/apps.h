@@ -42,8 +42,8 @@ public:
     // The displayable installed application whose program is named like the file `exe` or like
     // `name`, for processes a launcher started inside its own unit instead of one per application;
     // else the one named like the directory of `exe`, for an application's detached helpers
-    // (/usr/lib/claude-desktop/chrome_crashpad_handler). 0: none, or several applications share
-    // that program.
+    // (Electron's crash handler, installed next to the program). 0: none, or several applications
+    // share that program.
     uint32_t launchedApp(std::string_view exe, std::string_view name);
 
     // Appends the groups created since the previous call.
@@ -71,8 +71,8 @@ private:
             uint32_t arguments = 0; // in Exec, besides field codes: the plainest entry wins
             bool ambiguous = false; // another entry is as plain but runs another command: attributed to neither
         };
-        std::unordered_map<std::string, Program> byProgram;     // "trayscale" -> dev.deedles.Trayscale
-        std::unordered_map<std::string, std::string> bySuffix; // "ghostty" -> com.mitchellh.ghostty; "": ambiguous
+        std::unordered_map<std::string, Program> byProgram;     // "app" -> org.example.App
+        std::unordered_map<std::string, std::string> bySuffix; // "app" -> org.example.App; "": ambiguous
         std::vector<int64_t> mtimes;                           // of appDirs_ when built
     };
 
@@ -80,7 +80,7 @@ private:
     UnitGroup appGroup(std::string_view unit);
     uint32_t applicationGroup(const std::string &id, const DesktopEntry &entry);
     const DesktopEntry *desktopEntry(const std::string &id);
-    // The installed reverse-DNS desktop-file id ending in ".<name>", e.g. "com.mitchellh.ghostty".
+    // The installed reverse-DNS desktop-file id ending in ".<name>", e.g. "org.example.App".
     std::string desktopIdWithSuffix(std::string_view name);
     // Built on first use, rebuilt when an applications directory changed (apps installed or removed).
     const AppIndex &appIndex();
