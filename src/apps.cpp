@@ -13,6 +13,7 @@
 #include <cctype>
 #include <charconv>
 #include <cstdlib>
+#include <functional>
 #include <unordered_set>
 #include <utility>
 
@@ -279,14 +280,17 @@ AppRegistry::AppRegistry() : uid_(::getuid()), home_(envOr("HOME", {})), scratch
 AppRegistry::Placement AppRegistry::place(std::string_view cgroupPath, uid_t uid)
 {
     const CgroupInfo cgroup = parseCgroup(cgroupPath);
+    size_t unit = 0;
+    if (!cgroup.unit.empty()) // by its path, as the system and each user's manager name their units independently
+        unit = std::hash<std::string_view>{}({cgroupPath.data(), cgroup.unit.data() + cgroup.unit.size()});
     const bool ours = uid == uid_ && (!cgroup.sliceUid || *cgroup.sliceUid == uid_);
     if (ours && cgroup.userManager && cgroup.unit.starts_with("app-")) {
         if (const UnitGroup app = appGroup(cgroup.unit); app.group)
-            return {app.group, Section::Apps, app.tentative};
+            return {app.group, Section::Apps, app.tentative, false, unit};
     }
     const Section section = ours ? Section::Background : Section::System;
     if (cgroup.unit.empty())
-        return {0, section, false, false};
+        return {0, section};
     const bool manager = ours && cgroup.userManager && cgroup.unit == "init.scope";
 
     std::string key = "s:";
@@ -294,12 +298,12 @@ AppRegistry::Placement AppRegistry::place(std::string_view cgroupPath, uid_t uid
     key += cgroup.userManager ? "u:" : "s:";
     key += cgroup.unit;
     if (const auto it = byKey_.find(key); it != byKey_.end())
-        return {it->second, section, false, manager};
+        return {it->second, section, false, manager, unit};
     GroupInfo info;
     info.kind = GroupKind::Service;
     info.section = section;
     info.name = unitDescription(cgroup.unit, cgroup.userManager);
-    return {intern(std::move(key), std::move(info)), section, false, manager};
+    return {intern(std::move(key), std::move(info)), section, false, manager, unit};
 }
 
 uint32_t AppRegistry::kernelGroup()
@@ -440,7 +444,8 @@ std::string AppRegistry::desktopIdWithSuffix(std::string_view name)
 uint32_t AppRegistry::launchedApp(std::string_view exe, std::string_view name)
 {
     const AppIndex &index = appIndex();
-    for (const std::string_view program : {exe, name}) {
+    const std::string_view directory = exe.substr(0, std::min(exe.rfind('/'), exe.size()));
+    for (const std::string_view program : {paths::baseName(exe), name, paths::baseName(directory)}) {
         if (program.empty())
             continue;
         const auto it = index.byProgram.find(std::string(program));

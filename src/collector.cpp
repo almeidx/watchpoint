@@ -133,6 +133,7 @@ struct Collector::Proc {
     // Placement by the cgroup alone (examine), which resolve() refines by relations to other processes.
     uint32_t cgroupGroup = 0;
     Section cgroupSection = Section::System;
+    size_t unit = 0;           // see AppRegistry::Placement
     bool tentativeApp = false; // see AppRegistry::Placement
     bool userManager = false;  // the user's service manager (systemd --user)
     uint32_t steamApp = 0;     // from a SteamLaunch command line
@@ -630,6 +631,7 @@ void Collector::examine(Proc &p)
     p.cgroupSection = placement.section;
     p.tentativeApp = placement.tentativeApp;
     p.userManager = placement.userManager;
+    p.unit = placement.unit;
     p.examined = tick_;
 }
 
@@ -652,19 +654,22 @@ void Collector::resolve(Proc &p)
         section = parent->section;
     } else if (parent && apps_.isApp(parent->group)
                && (p.tentativeApp || p.cgroupSection == Section::Background
-                   || (parent->cgroupGroup == p.cgroupGroup && parent->group != p.cgroupGroup))) {
-        // Started by an application, outside a unit of its own: in a terminal tab's scope, left
-        // behind in the launcher's unit when the app moved itself into a scope (Chromium, Electron),
-        // or in the unit of the launcher its parent was attributed away from (below).
+                   || (parent->cgroupGroup == p.cgroupGroup && parent->group != p.cgroupGroup)
+                   || (p.cgroupSection == Section::Apps && parent->unit != p.unit && unitPredates(p, parent->startTime)))) {
+        // Started by an application, outside a unit of its own: in a terminal tab's scope, in the
+        // unit of the launcher its parent was attributed away from (below), or left behind in the
+        // launcher's unit when the app moved itself into a scope (Chromium, Electron). A launcher
+        // that is an application itself was running there before the app; a unit made for the
+        // process was not.
         group = parent->group;
         section = Section::Apps;
-    } else if (p.cgroupSection != Section::System && parent && parent->userManager && joinedLater(p)) {
+    } else if (p.cgroupSection != Section::System && parent && parent->userManager && unitPredates(p, p.startTime)) {
         // A detached process that appeared in a running unit: an application started by a launcher
         // that does not give each app a unit of its own (e.g. Vicinae without a launch prefix, run as
         // a service or as an application itself, such as from Plasma's autostart). Attributed by its
         // program.
         char exe[PATH_MAX];
-        if (const uint32_t app = apps_.launchedApp(paths::baseName(procfs::exePath(proc_.get(), p.pid, exe)), p.name)) {
+        if (const uint32_t app = apps_.launchedApp(procfs::exePath(proc_.get(), p.pid, exe), p.name)) {
             group = app;
             section = Section::Apps;
         }
@@ -673,18 +678,10 @@ void Collector::resolve(Proc &p)
     p.section = section;
 }
 
-bool Collector::joinedLater(const Proc &p)
+// Whether the unit of `p` has a process started before `startTime`.
+bool Collector::unitPredates(const Proc &p, uint64_t startTime) const
 {
-    if (oldestTick_ != tick_) {
-        oldestTick_ = tick_;
-        oldest_.assign(apps_.groupCount() + 1, UINT64_MAX);
-        for (const Proc &q : procs_) {
-            if (q.cgroupGroup < oldest_.size())
-                oldest_[q.cgroupGroup] = std::min(oldest_[q.cgroupGroup], q.startTime);
-        }
-    }
-    // Not the first process of its unit, which is the service itself.
-    return p.cgroupGroup < oldest_.size() && oldest_[p.cgroupGroup] < p.startTime;
+    return std::any_of(procs_.begin(), procs_.end(), [&](const Proc &q) { return q.unit == p.unit && q.startTime < startTime; });
 }
 
 void Collector::sampleDevices(bool gpu, bool gpuMemory)

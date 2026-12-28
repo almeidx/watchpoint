@@ -65,7 +65,7 @@ private:
     void classify();
     void examine(Proc &p);
     void resolve(Proc &p);
-    bool joinedLater(const Proc &p);
+    bool unitPredates(const Proc &p, uint64_t startTime) const;
     void sampleDevices(bool gpu, bool gpuMemory);
     void scanDrmFds(Proc &p);
     void readDrmFds(Proc &p);
@@ -99,8 +99,6 @@ private:
     std::vector<char> dents_;
     std::vector<char> text_;
     std::vector<Proc *> examined_;  // by the current classify()
-    std::vector<uint64_t> oldest_;  // per group: start time of its oldest process
-    uint32_t oldestTick_ = 0;
 
     uint64_t cpuBusy_ = 0;
     uint64_t cpuTotal_ = 0;
