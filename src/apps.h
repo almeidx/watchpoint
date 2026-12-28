@@ -28,6 +28,7 @@ public:
         // The unit of the user's service manager (systemd --user) itself: the parent of every
         // process that detached from the service that started it.
         bool userManager = false;
+        size_t unit = 0; // identifies the systemd unit; 0: none
     };
 
     Placement place(std::string_view cgroupPath, uid_t uid);
@@ -37,11 +38,12 @@ public:
     bool isApp(uint32_t group) const;
     // Groups formed by a process tree (Steam games): children in the same cgroup inherit them.
     bool inheritedByChildren(uint32_t group) const;
-    size_t groupCount() const { return groups_.size(); } // ids are 1..groupCount()
 
-    // The displayable installed application whose program is named `exe` (or `name`), for
-    // processes a launcher started inside its own unit instead of one per application. 0: none,
-    // or several applications share that program.
+    // The displayable installed application whose program is named like the file `exe` or like
+    // `name`, for processes a launcher started inside its own unit instead of one per application;
+    // else the one named like the directory of `exe`, for an application's detached helpers
+    // (/usr/lib/claude-desktop/chrome_crashpad_handler). 0: none, or several applications share
+    // that program.
     uint32_t launchedApp(std::string_view exe, std::string_view name);
 
     // Appends the groups created since the previous call.
