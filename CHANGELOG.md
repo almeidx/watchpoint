@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.5] - 2026-12-29
+
+- fix: identify more applications, and test how processes are grouped (#18)
+
 ## [1.0.4] - 2026-12-29
 
 - fix: identify applications by the directory they are installed in
