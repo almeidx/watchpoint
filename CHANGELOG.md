@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.4] - 2026-12-29
+
+- fix: identify applications by the directory they are installed in
+- refactor: check the application directories once per program lookup
+- fix: identify applications whose unit is not named after their desktop entry
+
 ## [1.0.3] - 2026-12-28
 
 - fix: match duplicate desktop entries whose options or translations differ
