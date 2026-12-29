@@ -94,7 +94,7 @@ private:
     // them may add options.
     uint32_t applicationGroup(const std::string &id, const DesktopEntry &entry);
     // The group of the displayable application running `program`; 0: none, or several.
-    uint32_t programGroup(std::string_view program);
+    uint32_t programGroup(const AppIndex &index, std::string_view program);
     const DesktopEntry *desktopEntry(const std::string &id);
     // The installed reverse-DNS desktop-file id ending in ".<name>", e.g. "org.example.App".
     std::string desktopIdWithSuffix(std::string_view name);
