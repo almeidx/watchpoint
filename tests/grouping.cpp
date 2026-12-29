@@ -63,6 +63,7 @@ public:
         ::setenv("XDG_RUNTIME_DIR", expand("$R/run").c_str(), 1);
         ::setenv("PATH", expand("$R/usr/local/bin:$R/usr/bin").c_str(), 1);
         ::setenv("LC_ALL", "C", 1);
+        ::setenv("XDG_CURRENT_DESKTOP", "KDE", 1);
         fs::create_directories(root_ / "proc");
         process(
             {.pid = kManager, .parent = 1, .unit = "init.scope", .exe = "/usr/lib/systemd/systemd", .section = wp::Section::Background});
@@ -284,6 +285,43 @@ void browserInDefaultScope(Machine &m)
                .expected = "Helium Browser"});
 }
 
+// The program has the name the desktop entry runs, but that is a wrapper elsewhere.
+void wrappedBrowserInDefaultScope(Machine &m)
+{
+    addLauncher(m);
+    m.desktopEntry("brave-browser", "Name=Brave\nExec=brave %U\nStartupWMClass=brave-browser");
+    m.file("$R/usr/bin/brave");
+    const std::string brave = "$R/opt/brave-bin/brave";
+    m.process({.pid = 1000, .parent = kManager, .unit = "app-org.chromium.Chromium-1000.scope", .exe = brave, .expected = "Brave"});
+    m.process({.pid = 1001, .parent = 1000, .unit = kLauncherUnit, .exe = brave, .arguments = "--type=zygote", .expected = "Brave"});
+}
+
+// Two entries of one application declare the scope's name as their window class.
+void sharedWindowClass(Machine &m)
+{
+    m.desktopEntry("vscodium", "Name=VSCodium\nExec=$R/usr/bin/codium %F\nStartupWMClass=codium");
+    m.desktopEntry("vscodium-wayland",
+                   "Name=VSCodium - Wayland\nExec=$R/usr/bin/codium --ozone-platform=wayland %F\nStartupWMClass=codium");
+    m.process(
+        {.pid = 1000, .parent = kManager, .unit = "app-codium-1000.scope", .exe = "$R/usr/share/vscodium/codium", .expected = "VSCodium"});
+}
+
+// The shared runtime is given a script of an application that is not packed in an archive.
+void unpackedElectronApplication(Machine &m)
+{
+    m.desktopEntry("cursor", "Name=Cursor\nExec=$R/usr/share/cursor/cursor %F\nStartupWMClass=Cursor");
+    m.file("$R/usr/share/cursor/cursor");
+    const std::string electron = "$R/usr/lib/electron40/electron";
+    const std::string scope = "app-org.chromium.Chromium-1000.scope";
+    m.process({.pid = 1000,
+               .parent = kManager,
+               .unit = scope,
+               .exe = electron,
+               .arguments = "$R/usr/share/cursor/resources/app/cursor.mjs",
+               .expected = "Cursor"});
+    m.process({.pid = 1001, .parent = 1000, .unit = scope, .exe = electron, .arguments = "--type=utility", .expected = "Cursor"});
+}
+
 // The application moved itself into a scope; its helpers and crash handler are still where it started.
 void helpersLeftInLauncherUnit(Machine &m)
 {
@@ -308,6 +346,90 @@ void applicationInLauncherUnit(Machine &m)
     m.process(
         {.pid = 1001, .parent = 1000, .unit = kLauncherUnit, .exe = "$R/usr/lib/watchpoint/watchpoint-helper", .expected = "Watchpoint"});
     m.process({.pid = 1100, .parent = kManager, .unit = kLauncherUnit, .exe = "$R/usr/bin/unknown", .expected = "Vicinae"});
+}
+
+// Started by a launcher: the process is named after the interpreter, or its name is cut off.
+void scriptsInLauncherUnit(Machine &m)
+{
+    addLauncher(m);
+    m.desktopEntry("calibre-gui", "Name=Calibre\nExec=calibre --detach %U");
+    m.desktopEntry("steam", "Name=Steam\nExec=$R/usr/bin/steam %U");
+    m.desktopEntry("org.remmina.Remmina", "Name=Remmina\nExec=remmina-file-wrapper %U");
+    m.desktopEntry("java", "Name=Java Policy\nExec=java -version");
+    m.desktopEntry("script", "Name=Some script\nExec=python3 $R/opt/script.py");
+    const std::string python = "$R/usr/bin/python3.14";
+    const std::string bash = "$R/usr/bin/bash";
+    m.process({.pid = 1000,
+               .parent = kManager,
+               .unit = kLauncherUnit,
+               .exe = python,
+               .arguments = "$R/usr/bin/calibre --detach",
+               .expected = "Calibre",
+               .comm = "python3"});
+    m.process({.pid = 1100,
+               .parent = kManager,
+               .unit = kLauncherUnit,
+               .exe = bash,
+               .arguments = "$R/home/.local/share/Steam/steam.sh",
+               .expected = "Steam"});
+    m.process({.pid = 1101, .parent = 1100, .unit = kLauncherUnit, .exe = "$R/home/.local/share/Steam/steam", .expected = "Steam"});
+    m.process({.pid = 1200,
+               .parent = kManager,
+               .unit = kLauncherUnit,
+               .exe = bash,
+               .arguments = "$R/usr/bin/remmina-file-wrapper",
+               .expected = "Remmina",
+               .comm = "remmina-file-wr"});
+    m.process({.pid = 1300, .parent = kManager, .unit = kLauncherUnit, .exe = python, .arguments = "-m calibre", .expected = "Vicinae"});
+    m.process({.pid = 1400, .parent = kManager, .unit = kLauncherUnit, .exe = "$R/usr/lib/jvm/bin/java", .expected = "Vicinae"});
+    m.process(
+        {.pid = 1500, .parent = kManager, .unit = kLauncherUnit, .exe = "$R/usr/bin/less", .arguments = "calibre", .expected = "Vicinae"});
+}
+
+// One program with several names, and several programs with one name.
+void sharedProgramsInLauncherUnit(Machine &m)
+{
+    addLauncher(m);
+    m.desktopEntry("vim", "Name=Vim\nExec=vim %F");
+    m.desktopEntry("gvim", "Name=GVim\nExec=gvim -f %F");
+    m.process({.pid = 1000, .parent = kManager, .unit = kLauncherUnit, .exe = "$R/usr/bin/vim", .expected = "GVim", .comm = "gvim"});
+    for (const std::string version : {"11", "27"}) {
+        const std::string console = "$R/usr/lib/jvm/java-" + version + "/bin/jconsole";
+        m.desktopEntry("jconsole-java" + version, "Name=Java " + version + " Console\nExec=" + console);
+        m.file(console);
+        m.process({.pid = std::stoi(version),
+                   .parent = kManager,
+                   .unit = kLauncherUnit,
+                   .exe = console,
+                   .expected = "Java " + version + " Console"});
+    }
+}
+
+void entriesForOtherDesktops(Machine &m)
+{
+    addLauncher(m);
+    m.desktopEntry("kdesystemsettings", "Name=KDE System Settings\nExec=systemsettings\nNotShowIn=KDE;");
+    m.desktopEntry("systemsettings", "Name=System Settings\nExec=systemsettings\nOnlyShowIn=KDE;");
+    m.desktopEntry("org.gnome.Settings", "Name=Settings\nExec=settings\nOnlyShowIn=GNOME;Unity;");
+    m.process({.pid = 1000, .parent = kManager, .unit = kLauncherUnit, .exe = "$R/usr/bin/systemsettings", .expected = "System Settings"});
+    m.process({.pid = 1100, .parent = kManager, .unit = kLauncherUnit, .exe = "$R/usr/bin/settings", .expected = "Vicinae"});
+}
+
+void kioWorkers(Machine &m)
+{
+    addLauncher(m);
+    m.desktopEntry("org.kde.dolphin", "Name=Dolphin\nExec=dolphin %u");
+    const auto worker = [&](pid_t pid, const std::string &socket, const std::string &expected) {
+        m.process({.pid = pid,
+                   .parent = kManager,
+                   .unit = kLauncherUnit,
+                   .exe = "$R/usr/lib/kf6/kioworker",
+                   .arguments = "$R/usr/lib/qt6/plugins/kf6/kio/thumbnail.so thumbnail local:/run/user/1000/" + socket,
+                   .expected = expected});
+    };
+    worker(1000, "dolphinWhVcmm.3.kioworker.socket", "Dolphin");
+    worker(1001, "unknownWhVcmm.1.kioworker.socket", "Vicinae");
+    worker(1002, "x.1.kioworker.socket", "Vicinae");
 }
 
 // A hidden copy under another id, and the user's own copy of one of them with an added option.
@@ -425,8 +547,15 @@ constexpr Test kTests[] = {
     {"Electron in a scope named after its window class", electronInScopeNamedAfterWindowClass},
     {"Electron in Chromium's default scope", electronInDefaultScope},
     {"browser in Chromium's default scope", browserInDefaultScope},
+    {"wrapped browser in Chromium's default scope", wrappedBrowserInDefaultScope},
+    {"window class shared by two entries", sharedWindowClass},
+    {"unpacked Electron application", unpackedElectronApplication},
     {"helpers left in the launcher's unit", helpersLeftInLauncherUnit},
     {"application in the launcher's unit", applicationInLauncherUnit},
+    {"scripts in the launcher's unit", scriptsInLauncherUnit},
+    {"shared programs in the launcher's unit", sharedProgramsInLauncherUnit},
+    {"desktop entries for other desktops", entriesForOtherDesktops},
+    {"KIO workers", kioWorkers},
     {"duplicate desktop entries", duplicateDesktopEntries},
     {"Flatpak scopes", flatpakScopes},
     {"terminal tabs", terminalTabs},
