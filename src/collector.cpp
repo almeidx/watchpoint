@@ -674,8 +674,11 @@ void Collector::resolve(Proc &p)
         }
     } else if (apps_.isUnidentifiedApp(group)) {
         // Chromium's default scope name, for one, is the same for every application that keeps it.
+        char exe[PATH_MAX];
         if (const uint32_t app = electronApp(p))
             group = app;
+        else if (const uint32_t installed = apps_.installedApp(procfs::exePath(proc_.get(), p.pid, exe)))
+            group = installed;
     }
     p.group = group;
     p.section = section;
