@@ -21,7 +21,7 @@ public:
     struct Placement {
         uint32_t group = 0;
         Section section = Section::System;
-        // An application unit not named after a .desktop entry's id (e.g. one named after its
+        // An application unit not named after an installed application (e.g. one named after its
         // program, or a terminal's per-tab scope): the process joins its parent's application when
         // there is one, before any application matched from the unit name.
         bool tentativeApp = false;
@@ -36,6 +36,8 @@ public:
     uint32_t steamGame(uint32_t appId);
 
     bool isApp(uint32_t group) const;
+    // An application unit whose name matches no installed application.
+    bool isUnidentifiedApp(uint32_t group) const;
     // Groups formed by a process tree (Steam games): children in the same cgroup inherit them.
     bool inheritedByChildren(uint32_t group) const;
 
@@ -45,6 +47,11 @@ public:
     // (Electron's crash handler, installed next to the program). 0: none, or several applications
     // share that program.
     uint32_t launchedApp(std::string_view exe, std::string_view name);
+
+    // The installed application whose desktop-file id or program is named like the directory of
+    // `archive`, the .asar a shared Electron runtime was started with: "/usr/lib/app/app.asar" or
+    // "/usr/lib/app/resources/app.asar". 0: none.
+    uint32_t archivedApp(std::string_view archive);
 
     // Appends the groups created since the previous call.
     void takeNew(std::vector<GroupInfo> &out);
@@ -74,9 +81,10 @@ private:
             uint32_t arguments = 0; // in Exec, besides field codes: the plainest entry wins
             bool ambiguous = false; // another entry is as plain but runs another command: attributed to neither
         };
-        std::unordered_map<std::string, Program> byProgram;     // "app" -> org.example.App
-        std::unordered_map<std::string, std::string> bySuffix; // "app" -> org.example.App; "": ambiguous
-        std::vector<int64_t> mtimes;                           // of appDirs_ when built
+        std::unordered_map<std::string, Program> byProgram;         // "app" -> org.example.App
+        std::unordered_map<std::string, std::string> bySuffix;      // "app" -> org.example.App; "": ambiguous
+        std::unordered_map<std::string, std::string> byWindowClass; // lowercase StartupWMClass -> id; "": ambiguous
+        std::vector<int64_t> mtimes;                                // of appDirs_ when built
     };
 
     uint32_t intern(std::string key, GroupInfo info, bool processTree = false);
@@ -85,9 +93,15 @@ private:
     // under another id, and have processes in units named after either. The user's copy of one of
     // them may add options.
     uint32_t applicationGroup(const std::string &id, const DesktopEntry &entry);
+    // The group of the displayable application running `program`; 0: none, or several.
+    uint32_t programGroup(std::string_view program);
     const DesktopEntry *desktopEntry(const std::string &id);
     // The installed reverse-DNS desktop-file id ending in ".<name>", e.g. "org.example.App".
     std::string desktopIdWithSuffix(std::string_view name);
+    // The installed application that goes by `appId` without having a desktop file of that name: the
+    // one declaring it as its StartupWMClass (Electron names an app's scope after its window's
+    // application id), else the one whose id it extends ("org.example.App.daemon"). Empty: none.
+    std::string desktopIdOfAppId(std::string_view appId);
     // Built on first use, rebuilt when an applications directory changed (apps installed or removed).
     const AppIndex &appIndex();
     std::optional<DesktopEntry> parseDesktopEntry(std::string_view text) const;

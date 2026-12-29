@@ -672,9 +672,28 @@ void Collector::resolve(Proc &p)
             group = app;
             section = Section::Apps;
         }
+    } else if (apps_.isUnidentifiedApp(group)) {
+        // Chromium's default scope name, for one, is the same for every application that keeps it.
+        if (const uint32_t app = electronApp(p))
+            group = app;
     }
     p.group = group;
     p.section = section;
+}
+
+uint32_t Collector::electronApp(const Proc &p)
+{
+    char path[48];
+    const ssize_t n = procfs::readFile(proc_.get(), procfs::pidPath(path, p.pid, "cmdline"), text_.data(), kCommandLineCap);
+    std::string_view argv(text_.data(), n > 0 ? static_cast<size_t>(n) : 0);
+    while (!argv.empty()) {
+        const size_t nul = argv.find('\0');
+        const std::string_view arg = argv.substr(0, nul);
+        if (arg.starts_with('/') && arg.ends_with(".asar"))
+            return apps_.archivedApp(arg);
+        argv.remove_prefix(nul == std::string_view::npos ? argv.size() : nul + 1);
+    }
+    return 0;
 }
 
 // Whether the unit of `p` has a process started before `startTime`.
