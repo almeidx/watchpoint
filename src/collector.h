@@ -20,7 +20,8 @@ namespace wp {
 
 class Collector {
 public:
-    Collector();
+    // `procDir`: where procfs is mounted; the tests pass a directory of recorded processes.
+    explicit Collector(const char *procDir = "/proc");
     ~Collector();
     Collector(const Collector &) = delete;
     Collector &operator=(const Collector &) = delete;
@@ -66,8 +67,8 @@ private:
     void examine(Proc &p);
     void resolve(Proc &p);
     bool unitPredates(const Proc &p, uint64_t startTime) const;
-    // The application a shared Electron runtime is running, by its command line; 0: none.
-    uint32_t electronApp(const Proc &p);
+    // The installed application `p` belongs to, by its program and command line; 0: none.
+    uint32_t identify(const Proc &p);
     void sampleDevices(bool gpu, bool gpuMemory);
     void scanDrmFds(Proc &p);
     void readDrmFds(Proc &p);

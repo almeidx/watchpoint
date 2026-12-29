@@ -41,21 +41,22 @@ public:
     // Groups formed by a process tree (Steam games): children in the same cgroup inherit them.
     bool inheritedByChildren(uint32_t group) const;
 
-    // The displayable installed application whose program is named like the file `exe` or like
-    // `name`, for processes a launcher started inside its own unit instead of one per application;
-    // else the one installed in the directory of `exe` or named like it, for an application's
-    // detached helpers (Chromium's crash handler, installed next to the program). 0: none, or
-    // several applications share that program.
-    uint32_t launchedApp(std::string_view exe, std::string_view name);
-
-    // The displayable installed application whose program is in the directory of `exe`, one that
-    // holds no other application's program. 0: none.
-    uint32_t installedApp(std::string_view exe);
+    // The displayable installed application whose program is the file `exe`, or is named like the
+    // process (`name`: a program with several names goes by the one it was started as), like `exe`,
+    // or like `argument`, its first, when `exe` is an interpreter running that script; else the one
+    // installed in the directory of `exe` or named like it, for an application's detached helpers
+    // (Chromium's crash handler, installed next to the program). 0: none, or several applications
+    // share that program.
+    uint32_t launchedApp(std::string_view exe, std::string_view name, std::string_view argument);
 
     // The installed application whose desktop-file id or program is named like the directory of
-    // `archive`, the .asar a shared Electron runtime was started with: "/usr/lib/app/app.asar" or
-    // "/usr/lib/app/resources/app.asar". 0: none.
-    uint32_t archivedApp(std::string_view archive);
+    // `path`, what a shared Electron runtime was started with: "/usr/lib/app/app.asar",
+    // "/usr/lib/app/resources/app.asar" or "/usr/lib/app/resources/app/main.js". 0: none.
+    uint32_t electronApp(std::string_view path);
+
+    // The application a KIO worker (KDE's file access) works for, by the socket it was given:
+    // "<program><6 random characters>.<number>.kioworker.socket". 0: none.
+    uint32_t kioWorkerApp(std::string_view socket);
 
     // Appends the groups created since the previous call.
     void takeNew(std::vector<GroupInfo> &out);
@@ -76,8 +77,8 @@ private:
         uint32_t group = 0;
         bool tentative = false; // not a registered application, see Placement::tentativeApp
     };
-    // The displayable applications (Type=Application, not NoDisplay or Hidden), by the names a
-    // process started from them goes by.
+    // The displayable applications (Type=Application, not NoDisplay or Hidden, nor for other
+    // desktops only), by the names a process started from them goes by.
     struct AppIndex {
         struct Program {
             std::string id;
@@ -105,6 +106,8 @@ private:
     // The group of the only application installed in `directory`; 0: none, or several.
     uint32_t directoryGroup(const AppIndex &index, std::string_view directory);
     const DesktopEntry *desktopEntry(const std::string &id);
+    // Whether an OnlyShowIn or NotShowIn list has the running desktop.
+    bool namesCurrentDesktop(std::string_view list) const;
     // The installed reverse-DNS desktop-file id ending in ".<name>", e.g. "org.example.App".
     std::string desktopIdWithSuffix(std::string_view name);
     // The installed application that goes by `appId` without having a desktop file of that name: the
@@ -126,6 +129,7 @@ private:
     std::vector<std::string> userUnitDirs_;
     std::vector<std::string> systemUnitDirs_;
     std::vector<std::string> nameKeys_; // "Name[de_DE]", "Name[de]": most specific first
+    std::vector<std::string> desktops_; // of XDG_CURRENT_DESKTOP
 
     std::unordered_map<std::string, uint32_t> byKey_;
     std::vector<Group> groups_; // index: id - 1

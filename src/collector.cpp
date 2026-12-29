@@ -147,12 +147,12 @@ struct Collector::Proc {
     std::string commandLine;
 };
 
-Collector::Collector()
-    : proc_(procfs::openDir(AT_FDCWD, "/proc"))
-    , stat_(procfs::openAt(AT_FDCWD, "/proc/stat"))
-    , meminfo_(procfs::openAt(AT_FDCWD, "/proc/meminfo"))
-    , diskstats_(procfs::openAt(AT_FDCWD, "/proc/diskstats"))
-    , netdev_(procfs::openAt(AT_FDCWD, "/proc/net/dev"))
+Collector::Collector(const char *procDir)
+    : proc_(procfs::openDir(AT_FDCWD, procDir))
+    , stat_(procfs::openAt(proc_.get(), "stat"))
+    , meminfo_(procfs::openAt(proc_.get(), "meminfo"))
+    , diskstats_(procfs::openAt(proc_.get(), "diskstats"))
+    , netdev_(procfs::openAt(proc_.get(), "net/dev"))
     , dents_(64 * 1024)
     , text_(64 * 1024) // one pread of /proc/stat or /proc/diskstats must not be truncated on large systems
 {
@@ -666,37 +666,42 @@ void Collector::resolve(Proc &p)
     } else if (p.cgroupSection != Section::System && parent && parent->userManager && unitPredates(p, p.startTime)) {
         // A detached process that appeared in a running unit: an application started by a launcher
         // that does not give each app a unit of its own, itself run as a service or as an application
-        // (e.g. from the desktop's autostart). Attributed by its program.
-        char exe[PATH_MAX];
-        if (const uint32_t app = apps_.launchedApp(procfs::exePath(proc_.get(), p.pid, exe), p.name)) {
+        // (e.g. from the desktop's autostart).
+        if (const uint32_t app = identify(p)) {
             group = app;
             section = Section::Apps;
         }
     } else if (apps_.isUnidentifiedApp(group)) {
         // Chromium's default scope name, for one, is the same for every application that keeps it.
-        char exe[PATH_MAX];
-        if (const uint32_t app = electronApp(p))
+        if (const uint32_t app = identify(p))
             group = app;
-        else if (const uint32_t installed = apps_.installedApp(procfs::exePath(proc_.get(), p.pid, exe)))
-            group = installed;
     }
     p.group = group;
     p.section = section;
 }
 
-uint32_t Collector::electronApp(const Proc &p)
+uint32_t Collector::identify(const Proc &p)
 {
     char path[48];
     const ssize_t n = procfs::readFile(proc_.get(), procfs::pidPath(path, p.pid, "cmdline"), text_.data(), kCommandLineCap);
     std::string_view argv(text_.data(), n > 0 ? static_cast<size_t>(n) : 0);
-    while (!argv.empty()) {
+    std::string_view first;
+    for (int i = 0; !argv.empty(); ++i) {
         const size_t nul = argv.find('\0');
         const std::string_view arg = argv.substr(0, nul);
-        if (arg.starts_with('/') && arg.ends_with(".asar"))
-            return apps_.archivedApp(arg);
         argv.remove_prefix(nul == std::string_view::npos ? argv.size() : nul + 1);
+        if (i == 1)
+            first = arg;
+        uint32_t app = 0;
+        if (arg.starts_with('/') && (arg.ends_with(".asar") || arg.contains("/resources/app/")))
+            app = apps_.electronApp(arg);
+        else if (arg.ends_with(".kioworker.socket"))
+            app = apps_.kioWorkerApp(arg);
+        if (app)
+            return app;
     }
-    return 0;
+    char exe[PATH_MAX];
+    return apps_.launchedApp(procfs::exePath(proc_.get(), p.pid, exe), p.name, first);
 }
 
 // Whether the unit of `p` has a process started before `startTime`.

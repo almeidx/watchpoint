@@ -226,11 +226,20 @@ size_t programIndex(const std::vector<std::string> &args)
     return i;
 }
 
-// Programs that run something else: a process named after one of them says nothing about which
-// application it belongs to.
-constexpr std::array<std::string_view, 12> kIndirectPrograms = {
-    "sh", "bash", "dash", "zsh", "fish", "flatpak", "xdg-open", "gio", "gtk-launch", "kioclient", "kioclient5", "kioclient6",
+// Programs that run a script named by their first argument, and others that run something else: a
+// process named after one of them says nothing about which application it belongs to.
+constexpr std::array<std::string_view, 9> kInterpreters = {"sh", "bash", "dash", "zsh", "fish", "python", "perl", "ruby", "node"};
+constexpr std::array<std::string_view, 7> kIndirectPrograms = {
+    "java", "electron", "flatpak", "xdg-open", "gio", "gtk-launch", "kioclient",
 };
+
+// Whether `program` is one of `programs`, with or without a version: "python3.14".
+template<size_t N>
+bool isOneOf(std::string_view program, const std::array<std::string_view, N> &programs)
+{
+    program = program.substr(0, program.find_last_not_of("0123456789.") + 1);
+    return std::find(programs.begin(), programs.end(), program) != programs.end();
+}
 
 // Directories holding the programs of many applications, besides those in PATH.
 constexpr std::array<std::string_view, 5> kSharedDirectories = {"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec"};
@@ -326,6 +335,8 @@ AppRegistry::AppRegistry() : uid_(::getuid()), home_(envOr("HOME", {})), scratch
                      "/run/systemd/user",          dataHome + "/systemd/user", "/usr/local/lib/systemd/user",  "/usr/lib/systemd/user"};
     systemUnitDirs_ = {"/etc/systemd/system", "/run/systemd/transient", "/run/systemd/system", "/usr/local/lib/systemd/system",
                        "/usr/lib/systemd/system"};
+
+    desktops_ = splitList(envOr("XDG_CURRENT_DESKTOP", {}));
 
     std::string locale = envOr("LC_ALL", envOr("LC_MESSAGES", envOr("LANG", {})));
     locale = locale.substr(0, locale.find_first_of(".@"));
@@ -524,10 +535,13 @@ std::string AppRegistry::desktopIdOfAppId(std::string_view appId)
     return {};
 }
 
-uint32_t AppRegistry::launchedApp(std::string_view exe, std::string_view name)
+uint32_t AppRegistry::launchedApp(std::string_view exe, std::string_view name, std::string_view argument)
 {
     const AppIndex &index = appIndex();
-    for (const std::string_view program : {paths::baseName(exe), name}) {
+    if (const uint32_t group = programGroup(index.byFile, exe))
+        return group;
+    const std::string_view script = isOneOf(paths::baseName(exe), kInterpreters) ? paths::baseName(argument) : std::string_view();
+    for (const std::string_view program : {name, paths::baseName(exe), script, script.substr(0, script.rfind('.'))}) {
         if (const uint32_t group = programGroup(index.byProgram, program))
             return group;
     }
@@ -537,26 +551,27 @@ uint32_t AppRegistry::launchedApp(std::string_view exe, std::string_view name)
     return programGroup(index.byProgram, paths::baseName(directory));
 }
 
-uint32_t AppRegistry::installedApp(std::string_view exe)
-{
-    return directoryGroup(appIndex(), directoryOf(exe));
-}
-
 uint32_t AppRegistry::directoryGroup(const AppIndex &index, std::string_view directory)
 {
     const auto it = index.byDirectory.find(std::string(directory));
     return it != index.byDirectory.end() ? programGroup(index.byFile, it->second) : 0;
 }
 
-uint32_t AppRegistry::archivedApp(std::string_view archive)
+uint32_t AppRegistry::electronApp(std::string_view path)
 {
-    std::string_view directory = directoryOf(archive);
-    if (paths::baseName(directory) == "resources")
-        directory = directoryOf(directory);
-    const std::string name(paths::baseName(directory));
+    const size_t resources = path.find("/resources/app");
+    const std::string name(paths::baseName(resources != npos ? path.substr(0, resources) : directoryOf(path)));
     if (const DesktopEntry *entry = desktopEntry(name))
         return applicationGroup(name, *entry);
     return programGroup(appIndex().byProgram, name);
+}
+
+uint32_t AppRegistry::kioWorkerApp(std::string_view socket)
+{
+    constexpr size_t kRandom = 6;
+    std::string_view name = paths::baseName(socket);
+    name = name.substr(0, name.find('.'));
+    return name.size() > kRandom ? programGroup(appIndex().byProgram, name.substr(0, name.size() - kRandom)) : 0;
 }
 
 uint32_t AppRegistry::programGroup(const AppIndex::Programs &programs, std::string_view program)
@@ -618,6 +633,10 @@ const AppRegistry::AppIndex &AppRegistry::appIndex()
                     application = value == "Application";
                 else if (key == "NoDisplay" || key == "Hidden")
                     hidden = hidden || value == "true";
+                else if (key == "OnlyShowIn")
+                    hidden = hidden || (!desktops_.empty() && !namesCurrentDesktop(value));
+                else if (key == "NotShowIn")
+                    hidden = hidden || namesCurrentDesktop(value);
                 else if (key == "StartupWMClass")
                     windowClass = lowercase(value);
                 else if (key == "Exec")
@@ -642,7 +661,7 @@ const AppRegistry::AppIndex &AppRegistry::appIndex()
             if (first == args.size())
                 continue;
             const std::string_view program = paths::baseName(args[first]);
-            if (program.empty() || std::find(kIndirectPrograms.begin(), kIndirectPrograms.end(), program) != kIndirectPrograms.end())
+            if (program.empty() || isOneOf(program, kInterpreters) || isOneOf(program, kIndirectPrograms))
                 continue;
             uint32_t arguments = 0;
             std::string options;
@@ -664,6 +683,17 @@ const AppRegistry::AppIndex &AppRegistry::appIndex()
         ::closedir(listing);
     }
     return index;
+}
+
+bool AppRegistry::namesCurrentDesktop(std::string_view list) const
+{
+    while (!list.empty()) {
+        const size_t end = list.find(';');
+        if (std::find(desktops_.begin(), desktops_.end(), list.substr(0, end)) != desktops_.end())
+            return true;
+        list.remove_prefix(end == npos ? list.size() : end + 1);
+    }
+    return false;
 }
 
 const AppRegistry::DesktopEntry *AppRegistry::desktopEntry(const std::string &id)

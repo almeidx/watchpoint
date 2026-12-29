@@ -74,6 +74,17 @@ if(WATCHPOINT_IPO)
     set_target_properties(watchpoint watchpoint-helper PROPERTIES INTERPROCEDURAL_OPTIMIZATION_RELEASE ON)
 endif()
 
+option(WATCHPOINT_TESTS "Build the tests" OFF)
+if(WATCHPOINT_TESTS)
+    enable_testing()
+    add_executable(grouping-test tests/grouping.cpp src/apps.cpp src/collector.cpp src/gpu.cpp src/helperclient.cpp src/procfs.cpp)
+    target_include_directories(grouping-test PRIVATE src)
+    target_compile_definitions(grouping-test PRIVATE WATCHPOINT_HELPER_PATH="") # not an installed helper
+    target_compile_options(grouping-test PRIVATE -Wno-missing-field-initializers) # designated initializers leave out the defaults
+    target_link_libraries(grouping-test PRIVATE Threads::Threads ${CMAKE_DL_LIBS})
+    add_test(NAME grouping COMMAND grouping-test)
+endif()
+
 install(TARGETS watchpoint RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(TARGETS watchpoint-helper RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/watchpoint)
 install(FILES data/watchpoint.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)

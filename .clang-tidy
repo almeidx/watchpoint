@@ -1,6 +1,6 @@
 # Static analysis for watchpoint (CI runs it with clang-tidy 22, Fedora 44).
-# Run: cmake -S . -B build -G Ninja && cmake --build build --target watchpoint_autogen && run-clang-tidy -p build -quiet '/(src|helper)/[^/]*$'
-# The regexes match files directly inside src/ and helper/, so moc output under build/ is never analyzed.
+# Run: cmake -S . -B build -G Ninja -DWATCHPOINT_TESTS=ON && cmake --build build --target watchpoint_autogen && run-clang-tidy -p build -quiet '/(src|helper|tests)/[^/]*$'
+# The regexes match files directly inside src/, helper/ and tests/, so moc output under build/ is never analyzed.
 #
 # Disabled checks and why:
 #  - bugprone-suspicious-stringview-data-usage: false positives on string_view(sv.data(), n), the idiom used throughout
