@@ -66,6 +66,8 @@ private:
     void examine(Proc &p);
     void resolve(Proc &p);
     bool unitPredates(const Proc &p, uint64_t startTime) const;
+    // The application a shared Electron runtime is running, by its command line; 0: none.
+    uint32_t electronApp(const Proc &p);
     void sampleDevices(bool gpu, bool gpuMemory);
     void scanDrmFds(Proc &p);
     void readDrmFds(Proc &p);

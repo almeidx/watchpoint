@@ -204,6 +204,11 @@ std::vector<std::string> execArguments(std::string_view exec)
     return args;
 }
 
+std::string_view directoryOf(std::string_view path)
+{
+    return path.substr(0, std::min(path.rfind('/'), path.size()));
+}
+
 bool isFieldCode(std::string_view arg)
 {
     return arg.size() == 2 && arg[0] == '%' && arg[1] != '%';
@@ -349,6 +354,11 @@ bool AppRegistry::isApp(uint32_t group) const
     return group != 0 && groups_[group - 1].info.kind == GroupKind::App;
 }
 
+bool AppRegistry::isUnidentifiedApp(uint32_t group) const
+{
+    return isApp(group) && groups_[group - 1].info.name.empty();
+}
+
 bool AppRegistry::inheritedByChildren(uint32_t group) const
 {
     return group != 0 && groups_[group - 1].processTree;
@@ -382,10 +392,15 @@ AppRegistry::UnitGroup AppRegistry::appGroup(std::string_view unit)
             break;
         }
     }
+    for (size_t i = 0; result.group == 0 && i < name.ids.size(); ++i) {
+        const std::string id = desktopIdOfAppId(name.ids[i]);
+        if (const DesktopEntry *entry = id.empty() ? nullptr : desktopEntry(id))
+            result.group = applicationGroup(id, *entry);
+    }
     if (result.group == 0 && !name.ids.empty()) {
-        // Not named after a registered application's desktop-file id: e.g. a unit named after the
-        // program it runs (as KIO does: "app-<program>@<uuid>.service"), a terminal's per-tab scope, or
-        // the scope a Chromium-based app moves itself into. Its processes join their parent's
+        // Not named after a registered application: e.g. a unit named after the program it runs (as
+        // KIO does: "app-<program>@<uuid>.service"), a terminal's per-tab scope, or the scope a
+        // Chromium-based app moves itself into. Its processes join their parent's
         // application when there is one (see Collector); otherwise the installed application whose
         // id ends in an undotted id candidate ("app" -> org.example.App; dotted candidates such as
         // Chromium's default "org.chromium.Chromium" are left to the parent); otherwise the launcher
@@ -452,20 +467,50 @@ std::string AppRegistry::desktopIdWithSuffix(std::string_view name)
     return it != index.bySuffix.end() ? it->second : std::string();
 }
 
-uint32_t AppRegistry::launchedApp(std::string_view exe, std::string_view name)
+std::string AppRegistry::desktopIdOfAppId(std::string_view appId)
 {
     const AppIndex &index = appIndex();
-    const std::string_view directory = exe.substr(0, std::min(exe.rfind('/'), exe.size()));
-    for (const std::string_view program : {paths::baseName(exe), name, paths::baseName(directory)}) {
-        if (program.empty())
-            continue;
-        const auto it = index.byProgram.find(std::string(program));
-        if (it == index.byProgram.end() || it->second.ambiguous)
-            continue;
-        if (const DesktopEntry *entry = desktopEntry(it->second.id))
-            return applicationGroup(it->second.id, *entry);
+    if (const auto it = index.byWindowClass.find(lowercase(appId)); it != index.byWindowClass.end() && !it->second.empty())
+        return it->second;
+    for (size_t dot = appId.rfind('.'); dot != npos; dot = appId.rfind('.')) {
+        appId = appId.substr(0, dot);
+        std::string id(appId);
+        if (appId.contains('.') && desktopEntry(id))
+            return id;
+    }
+    return {};
+}
+
+uint32_t AppRegistry::launchedApp(std::string_view exe, std::string_view name)
+{
+    for (const std::string_view program : {paths::baseName(exe), name, paths::baseName(directoryOf(exe))}) {
+        if (const uint32_t group = programGroup(program))
+            return group;
     }
     return 0;
+}
+
+uint32_t AppRegistry::archivedApp(std::string_view archive)
+{
+    std::string_view directory = directoryOf(archive);
+    if (paths::baseName(directory) == "resources")
+        directory = directoryOf(directory);
+    const std::string name(paths::baseName(directory));
+    if (const DesktopEntry *entry = desktopEntry(name))
+        return applicationGroup(name, *entry);
+    return programGroup(name);
+}
+
+uint32_t AppRegistry::programGroup(std::string_view program)
+{
+    if (program.empty())
+        return 0;
+    const AppIndex &index = appIndex();
+    const auto it = index.byProgram.find(std::string(program));
+    if (it == index.byProgram.end() || it->second.ambiguous)
+        return 0;
+    const DesktopEntry *entry = desktopEntry(it->second.id);
+    return entry ? applicationGroup(it->second.id, *entry) : 0;
 }
 
 const AppRegistry::AppIndex &AppRegistry::appIndex()
@@ -494,17 +539,26 @@ const AppRegistry::AppIndex &AppRegistry::appIndex()
                 continue;
             bool application = false;
             bool hidden = false;
+            std::string windowClass;
             std::vector<std::string> args;
             forEachEntry(readText(dir + '/' + std::string(fileName)), "Desktop Entry", [&](std::string_view key, std::string_view value) {
                 if (key == "Type")
                     application = value == "Application";
                 else if (key == "NoDisplay" || key == "Hidden")
                     hidden = hidden || value == "true";
+                else if (key == "StartupWMClass")
+                    windowClass = lowercase(value);
                 else if (key == "Exec")
                     args = execArguments(value);
             });
             if (!application || hidden)
                 continue;
+
+            if (!windowClass.empty()) {
+                const auto [it, inserted] = index.byWindowClass.try_emplace(std::move(windowClass), id);
+                if (!inserted)
+                    it->second.clear(); // several applications declare it
+            }
 
             if (const size_t dot = id.rfind('.'); dot != std::string::npos && dot + 1 < id.size()) {
                 const auto [it, inserted] = index.bySuffix.try_emplace(lowercase(std::string_view(id).substr(dot + 1)), id);
