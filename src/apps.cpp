@@ -483,8 +483,9 @@ std::string AppRegistry::desktopIdOfAppId(std::string_view appId)
 
 uint32_t AppRegistry::launchedApp(std::string_view exe, std::string_view name)
 {
+    const AppIndex &index = appIndex();
     for (const std::string_view program : {paths::baseName(exe), name, paths::baseName(directoryOf(exe))}) {
-        if (const uint32_t group = programGroup(program))
+        if (const uint32_t group = programGroup(index, program))
             return group;
     }
     return 0;
@@ -498,14 +499,13 @@ uint32_t AppRegistry::archivedApp(std::string_view archive)
     const std::string name(paths::baseName(directory));
     if (const DesktopEntry *entry = desktopEntry(name))
         return applicationGroup(name, *entry);
-    return programGroup(name);
+    return programGroup(appIndex(), name);
 }
 
-uint32_t AppRegistry::programGroup(std::string_view program)
+uint32_t AppRegistry::programGroup(const AppIndex &index, std::string_view program)
 {
     if (program.empty())
         return 0;
-    const AppIndex &index = appIndex();
     const auto it = index.byProgram.find(std::string(program));
     if (it == index.byProgram.end() || it->second.ambiguous)
         return 0;
