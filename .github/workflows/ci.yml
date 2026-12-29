@@ -25,17 +25,31 @@ jobs:
         run: dnf -y install clang-tools-extra cmake ninja-build gcc-c++ qt6-qtbase-devel
       - uses: actions/checkout@v7
       - name: Check formatting
-        run: clang-format --dry-run --Werror src/*.cpp src/*.h helper/main.cpp
+        run: clang-format --dry-run --Werror src/*.cpp src/*.h helper/main.cpp tests/*.cpp
       - name: Configure
-        run: cmake -S . -B build -G Ninja
+        run: cmake -S . -B build -G Ninja -DWATCHPOINT_TESTS=ON
       - name: Generate moc sources
         run: cmake --build build --target watchpoint_autogen
       - name: Run clang-tidy
-        run: run-clang-tidy -p build -quiet '/(src|helper)/[^/]*$'
+        run: run-clang-tidy -p build -quiet '/(src|helper|tests)/[^/]*$'
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    container: fedora:44
+    steps:
+      - name: Install build dependencies
+        run: dnf -y install cmake ninja-build gcc-c++ qt6-qtbase-devel
+      - uses: actions/checkout@v7
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DWATCHPOINT_TESTS=ON
+          cmake --build build --target grouping-test
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
   result:
     name: CI
     if: ${{ always() }}
-    needs: [packages, lint]
+    needs: [packages, lint, tests]
     runs-on: ubuntu-slim
     steps:
       - name: Fail unless every job passed

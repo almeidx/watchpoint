@@ -1,4 +1,4 @@
-# Reproduces the hand-written style of this tree. Check: clang-format --dry-run --Werror src/*.cpp src/*.h helper/main.cpp
+# Reproduces the hand-written style of this tree. Check: clang-format --dry-run --Werror src/*.cpp src/*.h helper/main.cpp tests/*.cpp
 BasedOnStyle: WebKit
 Language: Cpp
 Standard: c++20

@@ -20,7 +20,8 @@ namespace wp {
 
 class Collector {
 public:
-    Collector();
+    // `procDir`: where procfs is mounted; the tests pass a directory of recorded processes.
+    explicit Collector(const char *procDir = "/proc");
     ~Collector();
     Collector(const Collector &) = delete;
     Collector &operator=(const Collector &) = delete;

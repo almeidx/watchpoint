@@ -147,12 +147,12 @@ struct Collector::Proc {
     std::string commandLine;
 };
 
-Collector::Collector()
-    : proc_(procfs::openDir(AT_FDCWD, "/proc"))
-    , stat_(procfs::openAt(AT_FDCWD, "/proc/stat"))
-    , meminfo_(procfs::openAt(AT_FDCWD, "/proc/meminfo"))
-    , diskstats_(procfs::openAt(AT_FDCWD, "/proc/diskstats"))
-    , netdev_(procfs::openAt(AT_FDCWD, "/proc/net/dev"))
+Collector::Collector(const char *procDir)
+    : proc_(procfs::openDir(AT_FDCWD, procDir))
+    , stat_(procfs::openAt(proc_.get(), "stat"))
+    , meminfo_(procfs::openAt(proc_.get(), "meminfo"))
+    , diskstats_(procfs::openAt(proc_.get(), "diskstats"))
+    , netdev_(procfs::openAt(proc_.get(), "net/dev"))
     , dents_(64 * 1024)
     , text_(64 * 1024) // one pread of /proc/stat or /proc/diskstats must not be truncated on large systems
 {
