@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cerrno>
 #include <charconv>
 #include <cstdlib>
 #include <functional>
@@ -230,6 +231,48 @@ size_t programIndex(const std::vector<std::string> &args)
 constexpr std::array<std::string_view, 12> kIndirectPrograms = {
     "sh", "bash", "dash", "zsh", "fish", "flatpak", "xdg-open", "gio", "gtk-launch", "kioclient", "kioclient5", "kioclient6",
 };
+
+// Directories holding the programs of many applications, besides those in PATH.
+constexpr std::array<std::string_view, 5> kSharedDirectories = {"/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec"};
+
+struct PathDirectory {
+    std::string path;
+    procfs::Fd fd; // kept open while the index is built, as every program is looked up
+};
+
+std::vector<PathDirectory> openPath()
+{
+    std::vector<PathDirectory> out;
+    for (std::string &dir : splitList(envOr("PATH", "/usr/local/bin:/usr/bin"))) {
+        if (procfs::Fd fd(::open(dir.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC)); fd)
+            out.push_back({std::move(dir), std::move(fd)});
+    }
+    return out;
+}
+
+// The file behind `program`, a path or a name looked up in `path`, when it is installed in a
+// directory of its application's own; empty otherwise.
+std::string ownInstalledFile(const std::string &program, const std::vector<PathDirectory> &path)
+{
+    std::string file;
+    if (program.starts_with('/')) {
+        file = paths::realPath(program);
+    } else {
+        for (const PathDirectory &dir : path) {
+            char target;
+            if (::readlinkat(dir.fd.get(), program.c_str(), &target, 1) > 0)
+                file = paths::realPath(dir.path + '/' + program);
+            else if (errno == ENOENT)
+                continue;
+            break; // found, but in a shared directory unless it is a link
+        }
+    }
+    const std::string_view directory = directoryOf(file);
+    if (std::find(kSharedDirectories.begin(), kSharedDirectories.end(), directory) != kSharedDirectories.end()
+        || std::any_of(path.begin(), path.end(), [&](const PathDirectory &dir) { return dir.path == directory; }))
+        return {};
+    return file;
+}
 
 int64_t modificationTime(const std::string &dir)
 {
@@ -484,11 +527,25 @@ std::string AppRegistry::desktopIdOfAppId(std::string_view appId)
 uint32_t AppRegistry::launchedApp(std::string_view exe, std::string_view name)
 {
     const AppIndex &index = appIndex();
-    for (const std::string_view program : {paths::baseName(exe), name, paths::baseName(directoryOf(exe))}) {
-        if (const uint32_t group = programGroup(index, program))
+    for (const std::string_view program : {paths::baseName(exe), name}) {
+        if (const uint32_t group = programGroup(index.byProgram, program))
             return group;
     }
-    return 0;
+    const std::string_view directory = directoryOf(exe);
+    if (const uint32_t group = directoryGroup(index, directory))
+        return group;
+    return programGroup(index.byProgram, paths::baseName(directory));
+}
+
+uint32_t AppRegistry::installedApp(std::string_view exe)
+{
+    return directoryGroup(appIndex(), directoryOf(exe));
+}
+
+uint32_t AppRegistry::directoryGroup(const AppIndex &index, std::string_view directory)
+{
+    const auto it = index.byDirectory.find(std::string(directory));
+    return it != index.byDirectory.end() ? programGroup(index.byFile, it->second) : 0;
 }
 
 uint32_t AppRegistry::archivedApp(std::string_view archive)
@@ -499,15 +556,15 @@ uint32_t AppRegistry::archivedApp(std::string_view archive)
     const std::string name(paths::baseName(directory));
     if (const DesktopEntry *entry = desktopEntry(name))
         return applicationGroup(name, *entry);
-    return programGroup(appIndex(), name);
+    return programGroup(appIndex().byProgram, name);
 }
 
-uint32_t AppRegistry::programGroup(const AppIndex &index, std::string_view program)
+uint32_t AppRegistry::programGroup(const AppIndex::Programs &programs, std::string_view program)
 {
     if (program.empty())
         return 0;
-    const auto it = index.byProgram.find(std::string(program));
-    if (it == index.byProgram.end() || it->second.ambiguous)
+    const auto it = programs.find(std::string(program));
+    if (it == programs.end() || it->second.ambiguous)
         return 0;
     const DesktopEntry *entry = desktopEntry(it->second.id);
     return entry ? applicationGroup(it->second.id, *entry) : 0;
@@ -525,6 +582,21 @@ const AppRegistry::AppIndex &AppRegistry::appIndex()
     AppIndex &index = appIndex_.emplace();
     index.mtimes = std::move(mtimes);
     std::erase_if(desktopEntries_, [](const auto &entry) { return !entry.second; }); // may be installed now
+    const std::vector<PathDirectory> path = openPath();
+    const auto add = [](AppIndex::Programs &programs, std::string program, const std::string &id, std::string command, uint32_t arguments) {
+        const auto [it, inserted] = programs.try_emplace(std::move(program));
+        AppIndex::Program &entry = it->second;
+        if (inserted || arguments < entry.arguments) {
+            entry = {id, std::move(command), arguments, false};
+        } else if (arguments == entry.arguments && entry.id != id) {
+            // Entries running the same command are duplicates of one application (e.g. one
+            // installed by the app and one by the user): the smallest id, as readdir order varies.
+            if (command != entry.command)
+                entry.ambiguous = true;
+            else if (id < entry.id)
+                entry.id = id;
+        }
+    };
     std::unordered_set<std::string> seen; // an id is defined by the first directory that has it
     for (const std::string &dir : appDirs_) {
         DIR *listing = ::opendir(dir.c_str());
@@ -573,26 +645,21 @@ const AppRegistry::AppIndex &AppRegistry::appIndex()
             if (program.empty() || std::find(kIndirectPrograms.begin(), kIndirectPrograms.end(), program) != kIndirectPrograms.end())
                 continue;
             uint32_t arguments = 0;
-            std::string command = args[first];
+            std::string options;
             for (size_t i = first + 1; i < args.size(); ++i) {
                 if (!isFieldCode(args[i])) {
                     ++arguments;
-                    command += '\0';
-                    command += args[i];
+                    options += '\0';
+                    options += args[i];
                 }
             }
-            const auto [it, inserted] = index.byProgram.try_emplace(std::string(program));
-            AppIndex::Program &entry = it->second;
-            if (inserted || arguments < entry.arguments) {
-                entry = {id, std::move(command), arguments, false};
-            } else if (arguments == entry.arguments && entry.id != id) {
-                // Entries running the same command are duplicates of one application (e.g. one
-                // installed by the app and one by the user): the smallest id, as readdir order varies.
-                if (command != entry.command)
-                    entry.ambiguous = true;
-                else if (id < entry.id)
-                    entry.id = id;
+            if (std::string file = ownInstalledFile(args[first], path); !file.empty()) {
+                const auto [it, inserted] = index.byDirectory.try_emplace(std::string(directoryOf(file)), file);
+                if (!inserted && it->second != file)
+                    it->second.clear(); // several programs are installed in it
+                add(index.byFile, std::move(file), id, options, arguments);
             }
+            add(index.byProgram, std::string(program), id, args[first] + options, arguments);
         }
         ::closedir(listing);
     }

@@ -43,10 +43,14 @@ public:
 
     // The displayable installed application whose program is named like the file `exe` or like
     // `name`, for processes a launcher started inside its own unit instead of one per application;
-    // else the one named like the directory of `exe`, for an application's detached helpers
-    // (Electron's crash handler, installed next to the program). 0: none, or several applications
-    // share that program.
+    // else the one installed in the directory of `exe` or named like it, for an application's
+    // detached helpers (Chromium's crash handler, installed next to the program). 0: none, or
+    // several applications share that program.
     uint32_t launchedApp(std::string_view exe, std::string_view name);
+
+    // The displayable installed application whose program is in the directory of `exe`, one that
+    // holds no other application's program. 0: none.
+    uint32_t installedApp(std::string_view exe);
 
     // The installed application whose desktop-file id or program is named like the directory of
     // `archive`, the .asar a shared Electron runtime was started with: "/usr/lib/app/app.asar" or
@@ -77,11 +81,14 @@ private:
     struct AppIndex {
         struct Program {
             std::string id;
-            std::string command;    // Exec without field codes, arguments separated by '\0'
+            std::string command;    // Exec without field codes (byFile: nor program), arguments separated by '\0'
             uint32_t arguments = 0; // in Exec, besides field codes: the plainest entry wins
             bool ambiguous = false; // another entry is as plain but runs another command: attributed to neither
         };
-        std::unordered_map<std::string, Program> byProgram;         // "app" -> org.example.App
+        using Programs = std::unordered_map<std::string, Program>;
+        Programs byProgram;                                         // "app" -> org.example.App
+        Programs byFile;                                            // "/opt/app/start" -> org.example.App
+        std::unordered_map<std::string, std::string> byDirectory;   // "/opt/app" -> "/opt/app/start"; "": ambiguous
         std::unordered_map<std::string, std::string> bySuffix;      // "app" -> org.example.App; "": ambiguous
         std::unordered_map<std::string, std::string> byWindowClass; // lowercase StartupWMClass -> id; "": ambiguous
         std::vector<int64_t> mtimes;                                // of appDirs_ when built
@@ -94,7 +101,9 @@ private:
     // them may add options.
     uint32_t applicationGroup(const std::string &id, const DesktopEntry &entry);
     // The group of the displayable application running `program`; 0: none, or several.
-    uint32_t programGroup(const AppIndex &index, std::string_view program);
+    uint32_t programGroup(const AppIndex::Programs &programs, std::string_view program);
+    // The group of the only application installed in `directory`; 0: none, or several.
+    uint32_t directoryGroup(const AppIndex &index, std::string_view directory);
     const DesktopEntry *desktopEntry(const std::string &id);
     // The installed reverse-DNS desktop-file id ending in ".<name>", e.g. "org.example.App".
     std::string desktopIdWithSuffix(std::string_view name);
